@@ -1,13 +1,18 @@
 import path from 'path'
 import fs from 'fs'
-import nodemailer from 'nodemailer'
+import nodemailer, { Transporter } from 'nodemailer'
 
 const LOGO_PATH = path.resolve(
   __dirname,
   '../../../frontend/public/images/mirro-logo.png'
 )
 
-function createTransporter() {
+let cachedTransporter: Transporter | null = null
+let cachedLogoBuffer: Buffer | null = null
+
+function getTransporter() {
+  if (cachedTransporter) return cachedTransporter
+
   const host = process.env.SMTP_HOST
   const port = Number(process.env.SMTP_PORT) || 587
   const user = process.env.SMTP_USER
@@ -17,20 +22,28 @@ function createTransporter() {
     return null
   }
 
-  return nodemailer.createTransport({
+  cachedTransporter = nodemailer.createTransport({
     host,
     port,
     secure: port === 465,
+    pool: true,
+    maxConnections: 3,
+    maxMessages: 100,
     auth: { user, pass },
   })
+
+  return cachedTransporter
 }
 
 function getLogoAttachment() {
   if (!fs.existsSync(LOGO_PATH)) return []
+  if (!cachedLogoBuffer) {
+    cachedLogoBuffer = fs.readFileSync(LOGO_PATH)
+  }
   return [
     {
       filename: 'mirro-logo.png',
-      path: LOGO_PATH,
+      content: cachedLogoBuffer,
       cid: 'mirro-logo',
     },
   ]
@@ -123,7 +136,7 @@ function buildMirroEmailShell({
 }
 
 async function sendEmail(to: string, subject: string, html: string, logNote: string) {
-  const transporter = createTransporter()
+  const transporter = getTransporter()
 
   if (!transporter) {
     console.log('------------------------------------------------')

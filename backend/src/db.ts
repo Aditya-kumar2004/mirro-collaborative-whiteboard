@@ -40,6 +40,52 @@ export async function initDatabase() {
     );
 
     CREATE INDEX IF NOT EXISTS idx_otp_email_purpose ON otp_codes (email, purpose, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS workspaces (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(120) NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      color VARCHAR(24) NOT NULL DEFAULT 'sage' CHECK (color IN ('sage', 'sand', 'terracotta', 'sky')),
+      owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS workspace_members (
+      id SERIAL PRIMARY KEY,
+      workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role VARCHAR(20) NOT NULL CHECK (role IN ('owner', 'editor', 'commenter', 'viewer')),
+      invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (workspace_id, user_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_workspace_members_user ON workspace_members (user_id);
+    CREATE INDEX IF NOT EXISTS idx_workspace_members_ws ON workspace_members (workspace_id);
+
+    CREATE TABLE IF NOT EXISTS boards (
+      id SERIAL PRIMARY KEY,
+      workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      title VARCHAR(160) NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      template VARCHAR(32) NOT NULL DEFAULT 'blank'
+        CHECK (template IN ('blank', 'architecture', 'brainstorm', 'wireframe', 'database', 'planning')),
+      owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS board_stars (
+      board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (board_id, user_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_boards_workspace ON boards (workspace_id);
+    CREATE INDEX IF NOT EXISTS idx_boards_updated ON boards (updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_board_stars_user ON board_stars (user_id);
   `)
   console.log('✅🐘 PostgreSQL connected and tables are ready!')
 }

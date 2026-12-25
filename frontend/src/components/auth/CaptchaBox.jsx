@@ -6,37 +6,48 @@ function CaptchaBox({ value, onChange, onCaptchaLoad, refreshTrigger = 0 }) {
   const [svg, setSvg] = useState('')
   const [secondsLeft, setSecondsLeft] = useState(30)
   const [loading, setLoading] = useState(false)
+  const [localRefresh, setLocalRefresh] = useState(0)
 
-  const loadCaptcha = useCallback(async () => {
-    try {
-      setLoading(true)
-      const res = await api.get('/auth/captcha')
-      setSvg(res.data.svg || '')
-      setSecondsLeft(res.data.expiresIn || 30)
-      onCaptchaLoad(res.data.captchaId)
-      onChange('')
-    } catch {
-      setSvg('')
-      setSecondsLeft(30)
-    } finally {
-      setLoading(false)
-    }
-  }, [onCaptchaLoad, onChange])
+  const handleManualRefresh = useCallback(() => {
+    setLocalRefresh((n) => n + 1)
+  }, [])
 
   useEffect(() => {
-    loadCaptcha()
-  }, [loadCaptcha, refreshTrigger])
+    let cancelled = false
+    api
+      .get('/auth/captcha')
+      .then((res) => {
+        if (cancelled) return
+        setSvg(res.data.svg || '')
+        setSecondsLeft(res.data.expiresIn || 30)
+        onCaptchaLoad(res.data.captchaId)
+        onChange('')
+      })
+      .catch(() => {
+        if (cancelled) return
+        setSvg('')
+        setSecondsLeft(30)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [onCaptchaLoad, onChange, refreshTrigger, localRefresh])
 
   // Auto-refresh captcha every 30 seconds
   useEffect(() => {
-    if (loading) return
-    if (secondsLeft <= 0) {
-      loadCaptcha()
-      return
-    }
-    const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000)
+    const timer = setTimeout(() => {
+      if (secondsLeft <= 1) {
+        setLocalRefresh((n) => n + 1)
+      } else {
+        setSecondsLeft((s) => s - 1)
+      }
+    }, 1000)
     return () => clearTimeout(timer)
-  }, [secondsLeft, loading, loadCaptcha])
+  }, [secondsLeft])
 
   return (
     <div className="space-y-2">
@@ -62,7 +73,7 @@ function CaptchaBox({ value, onChange, onCaptchaLoad, refreshTrigger = 0 }) {
         />
         <button
           type="button"
-          onClick={loadCaptcha}
+          onClick={handleManualRefresh}
           disabled={loading}
           title="Refresh captcha"
           aria-label="Refresh captcha"

@@ -79,7 +79,10 @@ async function createAndSendOtp(
     [userId, email, codeHash, purpose, expiresAt]
   )
 
-  await sendOtpEmail(email, otp, purpose)
+  // Fire email in the background so API responds instantly
+  sendOtpEmail(email, otp, purpose).catch((err) => {
+    console.error(`Failed to send ${purpose} OTP email to ${email}:`, err)
+  })
 }
 
 async function validateOtpAttempt(

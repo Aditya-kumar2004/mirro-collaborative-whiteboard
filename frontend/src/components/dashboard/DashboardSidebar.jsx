@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   Bell,
@@ -37,9 +37,15 @@ function DashboardSidebar({
   mobileOpen,
   onCloseMobile,
 }) {
+  const navigate = useNavigate()
+
   function handleClick(id) {
-    onSelectTab(id)
     onCloseMobile()
+    if (id === 'boards') {
+      navigate('/boards')
+      return
+    }
+    onSelectTab(id)
   }
 
   const content = (

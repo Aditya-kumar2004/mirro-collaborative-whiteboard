@@ -6,6 +6,9 @@ import VerifyOtpPage from './pages/VerifyOtpPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import LegalPage from './pages/LegalPage'
 import DashboardPage from './pages/DashboardPage'
+import WorkspaceDetailsPage from './pages/WorkspaceDetailsPage'
+import BoardsPage from './pages/BoardsPage'
+import BoardEditorPage from './pages/BoardEditorPage'
 
 function App() {
   return (
@@ -17,6 +20,16 @@ function App() {
         <Route path="/verify-otp" element={<VerifyOtpPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/boards" element={<BoardsPage />} />
+        <Route path="/boards/:boardId" element={<BoardEditorPage />} />
+        <Route
+          path="/workspaces/:workspaceId"
+          element={<WorkspaceDetailsPage />}
+        />
+        <Route
+          path="/workspaces/:workspaceId/boards"
+          element={<BoardsPage />}
+        />
         <Route path="/terms" element={<LegalPage type="terms" />} />
         <Route path="/privacy" element={<LegalPage type="privacy" />} />
         <Route path="/cookies" element={<LegalPage type="cookies" />} />

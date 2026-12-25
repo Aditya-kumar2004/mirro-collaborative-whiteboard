@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { X } from 'lucide-react'
+import { Folder, Trash2, X } from 'lucide-react'
+import { workspaceColorStyles } from '../../lib/workspaceStyles'
 
 function ModalShell({ title, subtitle, onClose, children }) {
   return (
@@ -37,12 +38,32 @@ function ModalShell({ title, subtitle, onClose, children }) {
 export function CreateWorkspaceModal({ onClose, onCreate }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [color, setColor] = useState('sage')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault()
-    if (!name.trim()) return
-    onCreate({ name: name.trim(), description: description.trim() })
-    onClose()
+    setError('')
+    if (!name.trim()) {
+      setError('Workspace name is required.')
+      return
+    }
+    try {
+      setLoading(true)
+      await onCreate({
+        name: name.trim(),
+        description: description.trim(),
+        color,
+      })
+      onClose()
+    } catch (err) {
+      setError(
+        err.response?.data?.message || 'Unable to create workspace right now.'
+      )
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -52,6 +73,12 @@ export function CreateWorkspaceModal({ onClose, onCreate }) {
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="rounded-lg border border-[#B5563A]/40 bg-[#B5563A]/10 px-3.5 py-2 text-sm text-[#8B3E28]">
+            {error}
+          </div>
+        )}
+
         <div>
           <label className="block text-sm font-semibold text-[#222222] mb-1">
             Workspace name
@@ -60,24 +87,53 @@ export function CreateWorkspaceModal({ onClose, onCreate }) {
             type="text"
             required
             autoFocus
+            maxLength={120}
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Final Year Project"
             className="w-full rounded-lg border border-[#D8D5CE] px-3.5 py-2.5 text-sm outline-none focus:border-[#1F4D3A] focus:ring-2 focus:ring-[#1F4D3A]/15"
           />
         </div>
+
         <div>
           <label className="block text-sm font-semibold text-[#222222] mb-1">
             Description (optional)
           </label>
           <textarea
-            rows={2}
+            rows={3}
+            maxLength={500}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="What is this workspace for?"
             className="w-full rounded-lg border border-[#D8D5CE] px-3.5 py-2 text-sm outline-none focus:border-[#1F4D3A] focus:ring-2 focus:ring-[#1F4D3A]/15 resize-none"
           />
         </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-[#222222] mb-2">
+            Workspace color
+          </label>
+          <div className="flex items-center gap-3">
+            {Object.entries(workspaceColorStyles).map(([key, style]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setColor(key)}
+                title={style.label}
+                className={`w-11 h-11 rounded-xl flex items-center justify-center border-2 transition-all cursor-pointer ${
+                  style.bg
+                } ${style.text} ${
+                  color === key
+                    ? 'border-[#1F4D3A] scale-105'
+                    : 'border-transparent hover:border-[#D8D5CE]'
+                }`}
+              >
+                <Folder className="w-5 h-5" strokeWidth={1.8} />
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <button
             type="button"
@@ -88,12 +144,189 @@ export function CreateWorkspaceModal({ onClose, onCreate }) {
           </button>
           <button
             type="submit"
-            className="rounded-lg bg-[#1F4D3A] px-5 py-2 text-sm font-semibold text-white hover:bg-[#16382A] cursor-pointer"
+            disabled={loading}
+            className="rounded-lg bg-[#1F4D3A] px-5 py-2 text-sm font-semibold text-white hover:bg-[#16382A] cursor-pointer disabled:opacity-60"
           >
-            Create Workspace
+            {loading ? 'Creating...' : 'Create Workspace'}
           </button>
         </div>
       </form>
+    </ModalShell>
+  )
+}
+
+export function EditWorkspaceModal({ workspace, onClose, onSave }) {
+  const [name, setName] = useState(workspace.name || '')
+  const [description, setDescription] = useState(workspace.description || '')
+  const [color, setColor] = useState(workspace.color || 'sage')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  async function handleSubmit(e) {
+    e.preventDefault()
+    setError('')
+    if (!name.trim()) {
+      setError('Workspace name is required.')
+      return
+    }
+    try {
+      setLoading(true)
+      await onSave(workspace.id, {
+        name: name.trim(),
+        description: description.trim(),
+        color,
+      })
+      onClose()
+    } catch (err) {
+      setError(
+        err.response?.data?.message || 'Unable to update workspace right now.'
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <ModalShell
+      title="Edit Workspace"
+      subtitle="Update workspace name, description, or color."
+      onClose={onClose}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="rounded-lg border border-[#B5563A]/40 bg-[#B5563A]/10 px-3.5 py-2 text-sm text-[#8B3E28]">
+            {error}
+          </div>
+        )}
+
+        <div>
+          <label className="block text-sm font-semibold text-[#222222] mb-1">
+            Workspace name
+          </label>
+          <input
+            type="text"
+            required
+            maxLength={120}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-lg border border-[#D8D5CE] px-3.5 py-2.5 text-sm outline-none focus:border-[#1F4D3A] focus:ring-2 focus:ring-[#1F4D3A]/15"
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-[#222222] mb-1">
+            Description (optional)
+          </label>
+          <textarea
+            rows={3}
+            maxLength={500}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="w-full rounded-lg border border-[#D8D5CE] px-3.5 py-2 text-sm outline-none focus:border-[#1F4D3A] focus:ring-2 focus:ring-[#1F4D3A]/15 resize-none"
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-[#222222] mb-2">
+            Workspace color
+          </label>
+          <div className="flex items-center gap-3">
+            {Object.entries(workspaceColorStyles).map(([key, style]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setColor(key)}
+                title={style.label}
+                className={`w-11 h-11 rounded-xl flex items-center justify-center border-2 transition-all cursor-pointer ${
+                  style.bg
+                } ${style.text} ${
+                  color === key
+                    ? 'border-[#1F4D3A] scale-105'
+                    : 'border-transparent hover:border-[#D8D5CE]'
+                }`}
+              >
+                <Folder className="w-5 h-5" strokeWidth={1.8} />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[#E8E6E0] px-4 py-2 text-sm font-medium text-[#3F3F3A] hover:bg-[#FAF8F4] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={loading}
+            className="rounded-lg bg-[#1F4D3A] px-5 py-2 text-sm font-semibold text-white hover:bg-[#16382A] cursor-pointer disabled:opacity-60"
+          >
+            {loading ? 'Saving...' : 'Save Changes'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  )
+}
+
+export function DeleteWorkspaceModal({ workspace, onClose, onConfirm }) {
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  async function handleDelete() {
+    setError('')
+    try {
+      setLoading(true)
+      await onConfirm(workspace.id)
+      onClose()
+    } catch (err) {
+      setError(
+        err.response?.data?.message || 'Unable to delete workspace right now.'
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <ModalShell
+      title="Delete Workspace"
+      subtitle="This action cannot be undone."
+      onClose={onClose}
+    >
+      <div className="space-y-4">
+        {error && (
+          <div className="rounded-lg border border-[#B5563A]/40 bg-[#B5563A]/10 px-3.5 py-2 text-sm text-[#8B3E28]">
+            {error}
+          </div>
+        )}
+        <p className="text-sm text-[#3F3F3A] leading-relaxed">
+          Are you sure you want to permanently delete{' '}
+          <strong className="text-[#222222]">{workspace.name}</strong> and all
+          its membership records?
+        </p>
+        <div className="flex items-center justify-end gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[#E8E6E0] px-4 py-2 text-sm font-medium text-[#3F3F3A] hover:bg-[#FAF8F4] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleDelete}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#B5563A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#99452D] cursor-pointer disabled:opacity-60"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>{loading ? 'Deleting...' : 'Delete Workspace'}</span>
+          </button>
+        </div>
+      </div>
     </ModalShell>
   )
 }
