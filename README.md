@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./frontend/public/images/mirro-readme-banner.jpg" alt="Mirro — Realtime Collaborative Whiteboard with AI Facilitator" width="100%" />
+  <img src="./frontend/public/images/mirro-readme-banner.png" alt="Mirro — Realtime Collaborative Whiteboard with AI Facilitator" width="100%" />
 </p>
 
 <p align="center">
