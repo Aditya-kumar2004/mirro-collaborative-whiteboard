@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useCallback, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useDispatch } from 'react-redux'
 import {
   ArrowRight,
@@ -14,6 +14,7 @@ import {
 import api from '../lib/api'
 import { setCredentials } from '../store/authSlice'
 import AuthPreviewCard from '../components/auth/AuthPreviewCard'
+import CaptchaBox from '../components/auth/CaptchaBox'
 
 const features = [
   { icon: Users, line1: 'Real-time', line2: 'collaboration' },
@@ -23,14 +24,22 @@ const features = [
 
 function LoginPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const dispatch = useDispatch()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [captchaId, setCaptchaId] = useState('')
+  const [captchaText, setCaptchaText] = useState('')
+  const [captchaRefresh, setCaptchaRefresh] = useState(0)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  const handleCaptchaLoad = useCallback((id) => {
+    setCaptchaId(id)
+  }, [])
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -40,10 +49,20 @@ function LoginPage() {
       setError('Please enter your email and password.')
       return
     }
+    if (!captchaText.trim()) {
+      setError('Please enter the security captcha code.')
+      return
+    }
 
     try {
       setLoading(true)
-      const res = await api.post('/auth/login', { email, password, remember })
+      const res = await api.post('/auth/login', {
+        email,
+        password,
+        remember,
+        captchaId,
+        captchaText: captchaText.trim(),
+      })
       dispatch(setCredentials({ user: res.data.user, token: res.data.token }))
       navigate('/dashboard')
     } catch (err) {
@@ -51,6 +70,7 @@ function LoginPage() {
         err.response?.data?.message ||
           'Unable to log in right now. Please check your credentials and try again.'
       )
+      setCaptchaRefresh((n) => n + 1)
     } finally {
       setLoading(false)
     }
@@ -125,13 +145,19 @@ function LoginPage() {
                 Log in to your workspace and keep collaborating with your team.
               </p>
 
+              {location.state?.verified && !error && (
+                <div className="mt-4 rounded-lg border border-[#1F4D3A]/30 bg-[#DCE9D9]/60 px-4 py-2 text-sm text-[#1F4D3A]">
+                  Email verified! You can now log in.
+                </div>
+              )}
+
               {error && (
-                <div className="mt-5 rounded-lg border border-[#B5563A]/40 bg-[#B5563A]/10 px-4 py-2.5 text-sm text-[#8B3E28]">
+                <div className="mt-4 rounded-lg border border-[#B5563A]/40 bg-[#B5563A]/10 px-4 py-2 text-sm text-[#8B3E28]">
                   {error}
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+              <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
                 {/* Email */}
                 <div>
                   <label
@@ -187,6 +213,14 @@ function LoginPage() {
                     </button>
                   </div>
                 </div>
+
+                {/* Security Captcha */}
+                <CaptchaBox
+                  value={captchaText}
+                  onChange={setCaptchaText}
+                  onCaptchaLoad={handleCaptchaLoad}
+                  refreshTrigger={captchaRefresh}
+                />
 
                 {/* Remember & Forgot */}
                 <div className="flex items-center justify-between text-sm">

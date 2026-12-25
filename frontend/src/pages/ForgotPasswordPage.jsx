@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
 import api from '../lib/api'
 import OtpInput from '../components/auth/OtpInput'
 import AuthIllustration from '../components/auth/AuthIllustration'
+import CaptchaBox from '../components/auth/CaptchaBox'
 
 const recoveryBenefits = [
   {
@@ -40,9 +41,16 @@ function ForgotPasswordPage({ illustrationSrc = '/images/forgot-password-illustr
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [captchaId, setCaptchaId] = useState('')
+  const [captchaText, setCaptchaText] = useState('')
+  const [captchaRefresh, setCaptchaRefresh] = useState(0)
   const [secondsLeft, setSecondsLeft] = useState(30)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  const handleCaptchaLoad = useCallback((id) => {
+    setCaptchaId(id)
+  }, [])
 
   useEffect(() => {
     if (step !== 2 || secondsLeft <= 0) return
@@ -61,9 +69,17 @@ function ForgotPasswordPage({ illustrationSrc = '/images/forgot-password-illustr
       setError('Please enter your registered email address.')
       return
     }
+    if (!captchaText.trim()) {
+      setError('Please enter the security captcha code.')
+      return
+    }
     try {
       setLoading(true)
-      await api.post('/auth/forgot-password', { email: email.trim() })
+      await api.post('/auth/forgot-password', {
+        email: email.trim(),
+        captchaId,
+        captchaText: captchaText.trim(),
+      })
       setSecondsLeft(30)
       setStep(2)
     } catch (err) {
@@ -71,6 +87,7 @@ function ForgotPasswordPage({ illustrationSrc = '/images/forgot-password-illustr
         err.response?.data?.message ||
           'Unable to send verification code right now.'
       )
+      setCaptchaRefresh((n) => n + 1)
     } finally {
       setLoading(false)
     }
@@ -128,7 +145,10 @@ function ForgotPasswordPage({ illustrationSrc = '/images/forgot-password-illustr
     if (secondsLeft > 0) return
     setError('')
     try {
-      await api.post('/auth/forgot-password', { email: email.trim() })
+      await api.post('/auth/resend-otp', {
+        email: email.trim(),
+        purpose: 'reset_password',
+      })
       setSecondsLeft(30)
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to resend code.')
@@ -368,6 +388,14 @@ function ForgotPasswordPage({ illustrationSrc = '/images/forgot-password-illustr
                         />
                       </div>
                     </div>
+                    {/* Security Captcha */}
+                    <CaptchaBox
+                      value={captchaText}
+                      onChange={setCaptchaText}
+                      onCaptchaLoad={handleCaptchaLoad}
+                      refreshTrigger={captchaRefresh}
+                    />
+
                     <button
                       type="submit"
                       disabled={loading}

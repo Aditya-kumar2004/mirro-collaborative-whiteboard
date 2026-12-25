@@ -1,0 +1,43 @@
+import express from 'express'
+import cors from 'cors'
+import dotenv from 'dotenv'
+import { initDatabase } from './db'
+import subscribeRouter from './routes/subscribe'
+import authRouter from './routes/auth'
+
+dotenv.config()
+
+const app = express()
+const PORT = Number(process.env.API_PORT) || 5000
+const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173'
+
+app.use(
+  cors({
+    origin: FRONTEND_URL,
+    credentials: true,
+  })
+)
+app.use(express.json())
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'mirro-backend' })
+})
+
+// Subscribe & Auth routes
+app.use('/api/subscribe', subscribeRouter)
+app.use('/api/auth', authRouter)
+
+async function startServer() {
+  try {
+    await initDatabase()
+    app.listen(PORT, () => {
+      console.log(`Mirro backend running on http://localhost:${PORT}`)
+    })
+  } catch (err) {
+    console.error('Failed to start server:', err)
+    process.exit(1)
+  }
+}
+
+startServer()

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import api from '../../lib/api'
 import {
   ArrowRight,
   BookOpen,
@@ -93,13 +94,27 @@ function FooterIllustration() {
 
 function Footer() {
   const [email, setEmail] = useState('')
-  const [subscribed, setSubscribed] = useState(false)
+  const [status, setStatus] = useState('idle') // 'idle' | 'loading' | 'success' | 'error'
+  const [feedback, setFeedback] = useState('')
 
-  function handleSubscribe(e) {
+  async function handleSubscribe(e) {
     e.preventDefault()
     if (!email.trim()) return
-    setSubscribed(true)
-    setEmail('')
+
+    try {
+      setStatus('loading')
+      setFeedback('')
+      const res = await api.post('/subscribe', { email: email.trim() })
+      setStatus('success')
+      setFeedback(res.data.message || "Thanks! You're on the list.")
+      setEmail('')
+    } catch (err) {
+      setStatus('error')
+      setFeedback(
+        err.response?.data?.message ||
+          'Unable to subscribe right now. Please try again.'
+      )
+    }
   }
 
   return (
@@ -206,10 +221,10 @@ function Footer() {
               Get product updates and new features in your inbox.
             </p>
 
-            {subscribed ? (
+            {status === 'success' ? (
               <div className="inline-flex items-center gap-2 rounded-lg border border-[#8AD082]/40 bg-[#8AD082]/15 px-3.5 py-2.5 text-[13px] font-medium text-[#CFEACA]">
                 <Check className="w-4 h-4 shrink-0" />
-                <span>Thanks! You&apos;re on the list.</span>
+                <span>{feedback}</span>
               </div>
             ) : (
               <form
@@ -222,19 +237,27 @@ function Footer() {
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      if (status === 'error') setStatus('idle')
+                    }}
                     placeholder="Enter your email"
                     className="w-full bg-transparent text-[13.5px] text-white placeholder:text-white/55 outline-none min-w-0"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 bg-[#FAF8F4] px-3.5 py-2.5 text-[13px] font-semibold text-[#0E3724] hover:bg-[#DCE9D9] transition-colors shrink-0 cursor-pointer"
+                  disabled={status === 'loading'}
+                  className="inline-flex items-center gap-1.5 bg-[#FAF8F4] px-3.5 py-2.5 text-[13px] font-semibold text-[#0E3724] hover:bg-[#DCE9D9] transition-colors shrink-0 cursor-pointer disabled:opacity-60"
                 >
-                  <span>Subscribe</span>
+                  <span>{status === 'loading' ? 'Saving...' : 'Subscribe'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </form>
+            )}
+
+            {status === 'error' && feedback && (
+              <p className="mt-2 text-[12.5px] text-[#F4B8A4]">{feedback}</p>
             )}
 
             <p className="mt-3 text-[12.5px] text-white/65">
