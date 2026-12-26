@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowShapeArrowheadEndStyle,
   ArrowShapeArrowheadStartStyle,
@@ -28,10 +28,49 @@ import EditorRightSidebar from '../components/editor/EditorRightSidebar'
 import EditorStyleBar from '../components/editor/EditorStyleBar'
 import LiveCursors from '../components/editor/LiveCursors'
 import VersionHistoryPanel from '../components/editor/VersionHistoryPanel'
+import ExportBoardModal from '../components/editor/ExportBoardModal'
+import PageTour from '../components/onboarding/PageTour'
 import { ShareBoardModal } from '../components/boards/BoardModals'
+
+const EDITOR_TOUR_STEPS = [
+  {
+    target: 'ed-top-left',
+    title: 'Title, Menu & Export (PNG / SVG / PDF)',
+    description:
+      'Click the title to rename, star your board, view your role badge, or open the menu (☰) to export as PNG, SVG, or PDF.',
+  },
+  {
+    target: 'ed-left-tools',
+    title: 'Drawing & Creation Tools',
+    description:
+      'Pick Select, Sticky Notes (8 colors), Text, Shapes, Arrows, Draw, Eraser, Frames, Pan, or upload Images.',
+  },
+  {
+    target: 'ed-bottom-tools',
+    title: 'Undo, Redo & Zoom',
+    description:
+      'Use per-user Undo/Redo (your undo never removes a teammate’s work), zoom controls, and Fit to Screen.',
+  },
+  {
+    target: 'ed-top-right',
+    title: 'History, Live Sync & Share',
+    description:
+      'Check the green live status dot, see online collaborator avatars, restore snapshots in Version History, or click Share.',
+  },
+  {
+    target: 'ed-right-tabs',
+    title: 'AI Facilitator, Chat & People',
+    description:
+      'Switch between AI tools (Clustering, Diagrams, Summaries), real-time team Chat with replies & @mentions, and active People.',
+  },
+]
 
 function BoardEditorPage() {
   const { boardId } = useParams()
+  const [searchParams] = useSearchParams()
+  const initialAiJobId = searchParams.get('aiJob')
+    ? Number(searchParams.get('aiJob'))
+    : null
   const navigate = useNavigate()
   const dispatch = useDispatch()
   const user = useSelector((state) => state.auth.user)
@@ -46,7 +85,12 @@ function BoardEditorPage() {
   const [notice, setNotice] = useState('')
   const [shareOpen, setShareOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () =>
+      Boolean(initialAiJobId) ||
+      (typeof window !== 'undefined' ? window.innerWidth >= 768 : true)
+  )
   const [rightTab, setRightTab] = useState('ai')
   const [activeTool, setActiveTool] = useState('select')
   const [activeColor, setActiveColor] = useState('yellow')
@@ -175,6 +219,8 @@ function BoardEditorPage() {
     (editor) => {
       editorRef.current = editor
       editor.updateInstanceState({ isReadonly: readOnly })
+      // Use Inter (sans) as default font for newly created text objects without altering existing shapes
+      editor.setStyleForNextShapes(DefaultFontStyle, 'sans')
       setEditorInstance(editor)
 
       const syncEditorState = () => {
@@ -960,20 +1006,19 @@ function BoardEditorPage() {
 
         const minX = Math.min(...result.nodes.map((n) => n.x))
         const minY = Math.min(...result.nodes.map((n) => n.y))
-        // Always place new diagrams in empty space to the right of existing shapes
+        // Spread nodes out generously so arrow labels never wrap or collide
+        const SPACING_SCALE = 1.65
         const anchorX = existingBounds
-          ? existingBounds.maxX + 160
-          : origin.x - 260
-        const anchorY = existingBounds ? existingBounds.minY : origin.y - 180
-        const offsetX = anchorX - minX
-        const offsetY = anchorY - minY
+          ? existingBounds.maxX + 180
+          : origin.x - 320
+        const anchorY = existingBounds ? existingBounds.minY : origin.y - 200
 
         result.nodes.forEach((node) => {
           const shapeId = createShapeId()
-          const w = node.w || 180
-          const h = node.h || 90
-          const x = node.x + offsetX
-          const y = node.y + offsetY
+          const w = Math.max(node.w || 180, 175)
+          const h = Math.max(node.h || 90, 88)
+          const x = anchorX + (node.x - minX) * SPACING_SCALE
+          const y = anchorY + (node.y - minY) * SPACING_SCALE
           nodeIdMap.set(node.id, {
             id: shapeId,
             x,
@@ -1026,34 +1071,55 @@ function BoardEditorPage() {
           }
         })
 
-        // Connect arrows to box edges (not center) so lines don't cross through text
-        const getEdgePoint = (from, to) => {
+        // Connect arrows to box edges and curve bidirectional pairs apart
+        const getEdgePoint = (from, to, shift = 0) => {
           const dx = to.cx - from.cx
           const dy = to.cy - from.cy
           if (Math.abs(dx) >= Math.abs(dy)) {
             return {
               x: dx >= 0 ? from.x + from.w : from.x,
-              y: from.cy,
+              y: from.cy + shift,
             }
           }
           return {
-            x: from.cx,
+            x: from.cx + shift,
             y: dy >= 0 ? from.y + from.h : from.y,
           }
         }
+
+        const pairCounts = new Map()
+        const pairSeen = new Map()
+        ;(result.edges || []).forEach((edge) => {
+          const key = [edge.from, edge.to].sort().join('::')
+          pairCounts.set(key, (pairCounts.get(key) || 0) + 1)
+        })
 
         ;(result.edges || []).forEach((edge) => {
           const from = nodeIdMap.get(edge.from)
           const to = nodeIdMap.get(edge.to)
           if (!from || !to) return
+
+          const key = [edge.from, edge.to].sort().join('::')
+          const total = pairCounts.get(key) || 1
+          const index = pairSeen.get(key) || 0
+          pairSeen.set(key, index + 1)
+
+          // Offset parallel / bidirectional edges so arrows and labels never overlap
+          const isMulti = total > 1
+          const side = isMulti ? (index % 2 === 0 ? -1 : 1) : 0
+          const shift = side * 18
+          const bend = side * 36
+
           arrows.push({
             id: createShapeId(),
             type: 'arrow',
             x: 0,
             y: 0,
             props: {
-              start: getEdgePoint(from, to),
-              end: getEdgePoint(to, from),
+              start: getEdgePoint(from, to, shift),
+              end: getEdgePoint(to, from, shift),
+              bend,
+              size: 's',
               color: 'black',
               arrowheadEnd: 'arrow',
               richText: edge.label ? toRichText(edge.label) : toRichText(''),
@@ -1161,9 +1227,7 @@ function BoardEditorPage() {
             onToggleStar={handleToggleStar}
             onOpenShare={() => setShareOpen(true)}
             onOpenHistory={() => setHistoryOpen(true)}
-            onExportNote={() =>
-              showNotice('PNG, SVG, and PDF export will be added in Phase 6.')
-            }
+            onExportNote={() => setExportOpen(true)}
           />
 
           {/* Reconnecting banner when realtime socket is interrupted */}
@@ -1320,6 +1384,7 @@ function BoardEditorPage() {
         {sidebarOpen && (
           <EditorRightSidebar
             boardId={board.id}
+            initialAiJobId={initialAiJobId}
             selectedObjectId={selectedObjectId}
             selectedNoteIds={selectedNoteIds}
             onApplyAiResult={handleApplyAiResult}
@@ -1335,6 +1400,7 @@ function BoardEditorPage() {
             }}
             activeTab={rightTab}
             onSelectTab={setRightTab}
+            onClose={() => setSidebarOpen(false)}
             members={members}
             currentUser={user}
             boardRole={board.my_role}
@@ -1354,6 +1420,22 @@ function BoardEditorPage() {
       {shareOpen && (
         <ShareBoardModal board={board} onClose={() => setShareOpen(false)} />
       )}
+
+      {exportOpen && (
+        <ExportBoardModal
+          editor={editorInstance}
+          boardTitle={board.title}
+          selectedCount={selectedCount}
+          onClose={() => setExportOpen(false)}
+          onNotice={showNotice}
+        />
+      )}
+
+      <PageTour
+        tutorialId="editor"
+        steps={EDITOR_TOUR_STEPS}
+        enabled={!loading && Boolean(board) && !initialAiJobId}
+      />
     </div>
   )
 }

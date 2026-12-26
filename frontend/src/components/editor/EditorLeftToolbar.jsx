@@ -85,7 +85,10 @@ function EditorLeftToolbar({
   const [shapesMenuOpen, setShapesMenuOpen] = useState(false)
 
   return (
-    <aside className="absolute left-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1 rounded-2xl border border-[#E2DFD7] bg-white/95 p-1.5 shadow-[0_8px_24px_rgba(34,34,34,0.06)]">
+    <aside
+      data-tour="ed-left-tools"
+      className="absolute left-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-0.5 rounded-2xl border border-[#E2DFD7] bg-white/95 p-1 shadow-[0_8px_24px_rgba(34,34,34,0.06)]"
+    >
       {mainTools.map(({ id, label, shortcut, icon: Icon }) => {
         const isAllowed = !readOnly || id === 'select' || id === 'pan'
         const isActive =

@@ -17,6 +17,21 @@ import api from '../lib/api'
 import { logout, setCredentials } from '../store/authSlice'
 import { formatRelativeTime } from '../lib/workspaceStyles'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
+import PageTour from '../components/onboarding/PageTour'
+
+const STARRED_TOUR_STEPS = [
+  {
+    target: 'starred-search',
+    title: 'Search Your Favorites',
+    description:
+      'Filter starred boards and workspaces instantly by name.',
+  },
+  {
+    title: 'Quick Access Anytime',
+    description:
+      'Click the star icon on any board or card to add or remove it from this favorites list.',
+  },
+]
 
 const templateBadge = {
   blank: { label: 'Blank', bg: 'bg-[#ECEAE4] text-[#4F4F49]' },
@@ -228,6 +243,7 @@ function StarredPage() {
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#7A7A72] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
+                data-tour="starred-search"
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -507,6 +523,8 @@ function StarredPage() {
           )}
         </main>
       </div>
+
+      <PageTour tutorialId="starred" steps={STARRED_TOUR_STEPS} />
     </div>
   )
 }

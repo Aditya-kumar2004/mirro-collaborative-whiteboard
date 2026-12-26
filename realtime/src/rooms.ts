@@ -256,6 +256,97 @@ export class RoomManager {
     ws.on('error', cleanup)
   }
 
+  async getBoardObjects(boardId: number): Promise<Array<Record<string, unknown>>> {
+    const room = await this.getOrCreateRoom(boardId)
+    const items: Array<Record<string, unknown>> = []
+    room.objects.forEach((value) => {
+      if (value && typeof value === 'object') {
+        const rec = value as Record<string, unknown>
+        if (rec.typeName === 'shape' && typeof rec.id === 'string') {
+          items.push(rec)
+        }
+      }
+    })
+    return items
+  }
+
+  async putBoardObject(
+    boardId: number,
+    record: Record<string, unknown>,
+    userId: number
+  ): Promise<Record<string, unknown>> {
+    const room = await this.getOrCreateRoom(boardId)
+    const id = String(record.id)
+    const beforeSV = Y.encodeStateVector(room.doc)
+
+    // Mutate the SAME live Y.Map('objects') used by connected tldraw editors
+    room.doc.transact(() => {
+      room.objects.set(id, record)
+    }, 'eval-api')
+
+    const updateBytes = Y.encodeStateAsUpdate(room.doc, beforeSV)
+    if (updateBytes.byteLength > 0) {
+      try {
+        const { shouldCompact } = await persistIncrementalUpdate(
+          boardId,
+          updateBytes,
+          userId
+        )
+        room.persistedCount++
+        this.totalPersisted++
+        if (shouldCompact) {
+          const res = await compactBoardSnapshot(boardId, userId)
+          if (res) {
+            room.compactionCount++
+            this.totalCompactions++
+          }
+        }
+      } catch (err) {
+        console.warn(
+          `⚠️ [room:${boardId}] eval persist failed (queued): ${(err as Error).message}`
+        )
+        room.pendingQueue.push(updateBytes)
+      }
+    }
+
+    return record
+  }
+
+  async patchBoardObject(
+    boardId: number,
+    objectId: string,
+    patch: {
+      x?: number
+      y?: number
+      rotation?: number
+      isLocked?: boolean
+      opacity?: number
+      props?: Record<string, unknown>
+    },
+    userId: number
+  ): Promise<Record<string, unknown> | null> {
+    const room = await this.getOrCreateRoom(boardId)
+    const existing = room.objects.get(objectId)
+    if (!existing || typeof existing !== 'object') {
+      return null
+    }
+
+    const base = JSON.parse(JSON.stringify(existing)) as Record<string, unknown>
+    if (typeof patch.x === 'number') base.x = patch.x
+    if (typeof patch.y === 'number') base.y = patch.y
+    if (typeof patch.rotation === 'number') base.rotation = patch.rotation
+    if (typeof patch.isLocked === 'boolean') base.isLocked = patch.isLocked
+    if (typeof patch.opacity === 'number') base.opacity = patch.opacity
+    if (patch.props && typeof patch.props === 'object') {
+      base.props = {
+        ...((base.props as Record<string, unknown>) || {}),
+        ...patch.props,
+      }
+    }
+
+    return this.putBoardObject(boardId, base, userId)
+  }
+
   stats() {
     let totalPeers = 0
     for (const r of this.rooms.values()) {

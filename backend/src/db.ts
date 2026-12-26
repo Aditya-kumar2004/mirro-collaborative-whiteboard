@@ -237,6 +237,36 @@ export async function initDatabase() {
       ON ai_jobs (board_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ai_jobs_status
       ON ai_jobs (status);
+
+    CREATE TABLE IF NOT EXISTS user_onboarding (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      tutorial_id VARCHAR(64) NOT NULL,
+      current_step INTEGER NOT NULL DEFAULT 0,
+      completed BOOLEAN NOT NULL DEFAULT FALSE,
+      skipped BOOLEAN NOT NULL DEFAULT FALSE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, tutorial_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_onboarding_user_id
+      ON user_onboarding (user_id);
+
+    CREATE TABLE IF NOT EXISTS notification_preferences (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      email_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      in_app_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      mentions_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      workspace_invites_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      board_updates_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    INSERT INTO notification_preferences (user_id)
+    SELECT id FROM users
+    ON CONFLICT (user_id) DO NOTHING;
   `)
 
   console.log('✅🐘 PostgreSQL connected and tables are ready!')

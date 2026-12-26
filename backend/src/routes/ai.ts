@@ -57,6 +57,25 @@ async function getBoardAccess(boardId: number, userId: number) {
   }
 }
 
+// GET /api/boards/ai/summary-stats — real AI action count across user's accessible boards
+router.get('/ai/summary-stats', async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user!.userId
+    const result = await db.query(
+      `SELECT COUNT(*)::int AS total
+       FROM ai_jobs j
+       INNER JOIN boards b ON b.id = j.board_id
+       INNER JOIN workspace_members wm
+         ON wm.workspace_id = b.workspace_id AND wm.user_id = $1`,
+      [userId]
+    )
+    res.json({ total_ai_actions: Number(result.rows[0]?.total || 0) })
+  } catch (err) {
+    console.error('AI summary stats error:', err)
+    res.status(500).json({ message: 'Unable to load AI stats.' })
+  }
+})
+
 // POST /api/boards/:boardId/ai/jobs — Owner or Editor ONLY
 router.post('/:boardId/ai/jobs', async (req: AuthRequest, res: Response) => {
   const boardId = parseId(String(req.params.boardId))
@@ -162,13 +181,20 @@ router.post('/:boardId/ai/jobs', async (req: AuthRequest, res: Response) => {
   }
 })
 
-// GET /api/boards/:boardId/ai/jobs — list recent jobs (workspace members)
+// GET /api/boards/:boardId/ai/jobs — paginated list of recent jobs (workspace members)
 router.get('/:boardId/ai/jobs', async (req: AuthRequest, res: Response) => {
   const boardId = parseId(String(req.params.boardId))
   if (!boardId) {
     res.status(400).json({ message: 'Invalid board ID.' })
     return
   }
+
+  const rawPage = Number(req.query.page)
+  const rawLimit = Number(req.query.limit)
+  const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1
+  const limit =
+    Number.isInteger(rawLimit) && rawLimit > 0 && rawLimit <= 50 ? rawLimit : 20
+  const offset = (page - 1) * limit
 
   try {
     const access = await getBoardAccess(boardId, req.user!.userId)
@@ -181,16 +207,27 @@ router.get('/:boardId/ai/jobs', async (req: AuthRequest, res: Response) => {
       return
     }
 
-    const result = await db.query(
-      `SELECT id, board_id, user_id, job_type, status, progress, input_meta, result_meta, error_message, created_at, started_at, completed_at
-       FROM ai_jobs
-       WHERE board_id = $1
-       ORDER BY created_at DESC
-       LIMIT 20`,
-      [boardId]
-    )
+    const [countRes, result] = await Promise.all([
+      db.query(`SELECT COUNT(*)::int AS total FROM ai_jobs WHERE board_id = $1`, [
+        boardId,
+      ]),
+      db.query(
+        `SELECT id, board_id, user_id, job_type, status, progress, input_meta, result_meta, error_message, created_at, started_at, completed_at
+         FROM ai_jobs
+         WHERE board_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2 OFFSET $3`,
+        [boardId, limit, offset]
+      ),
+    ])
 
-    res.json({ jobs: result.rows })
+    const total = Number(countRes.rows[0]?.total || 0)
+    const totalPages = Math.max(1, Math.ceil(total / limit))
+
+    res.json({
+      jobs: result.rows,
+      pagination: { page, limit, total, totalPages },
+    })
   } catch (err) {
     console.error('List AI jobs error:', err)
     res.status(500).json({ message: 'Unable to load AI jobs.' })

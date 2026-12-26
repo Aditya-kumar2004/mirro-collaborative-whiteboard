@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   ChevronDown,
   ChevronLeft,
+  Download,
   HelpCircle,
   History,
   Menu,
@@ -96,7 +97,10 @@ function EditorTopBar({
   return (
     <header className="pointer-events-none absolute top-3 left-3 right-3 z-30 flex items-center justify-between gap-2.5">
       {/* Left Floating Island: Back, Menu, Brand/Board Title, Star, AI Assistant */}
-      <div className="pointer-events-auto relative flex items-center gap-1 rounded-xl border border-[#E2DFD7] bg-white/95 px-1.5 py-1 shadow-[0_6px_20px_rgba(34,34,34,0.08)] min-w-0 max-w-[62%]">
+      <div
+        data-tour="ed-top-left"
+        className="pointer-events-auto relative flex items-center gap-1 rounded-xl border border-[#E2DFD7] bg-white/95 px-1.5 py-1 shadow-[0_6px_20px_rgba(34,34,34,0.08)] min-w-0 max-w-[62%]"
+      >
         <Link
           to="/boards"
           title="Back to Boards"
@@ -141,9 +145,10 @@ function EditorTopBar({
                   setMenuOpen(false)
                   onExportNote()
                 }}
-                className="w-full text-left px-3.5 py-2 text-[#555550] hover:bg-[#FAF8F4] cursor-pointer"
+                className="w-full flex items-center gap-2 text-left px-3.5 py-2 font-medium text-[#1F4D3A] hover:bg-[#F2F7F0] cursor-pointer"
               >
-                Export (Phase 6)
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Board (PNG / SVG / PDF)</span>
               </button>
             </div>
           )}
@@ -238,7 +243,10 @@ function EditorTopBar({
       </div>
 
       {/* Right Floating Island: Tools, Collaborators, Profile, Share, Status */}
-      <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-[#E2DFD7] bg-white/95 px-2 py-1 shadow-[0_6px_20px_rgba(34,34,34,0.08)] shrink-0">
+      <div
+        data-tour="ed-top-right"
+        className="pointer-events-auto flex items-center gap-1 rounded-xl border border-[#E2DFD7] bg-white/95 px-2 py-1 shadow-[0_6px_20px_rgba(34,34,34,0.08)] shrink-0"
+      >
         <button
           type="button"
           onClick={onOpenHistory}

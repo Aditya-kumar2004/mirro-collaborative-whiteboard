@@ -53,7 +53,7 @@ function HelpIllustration() {
         fill="#1F4D3A"
         fontSize="24"
         fontWeight="700"
-        fontFamily="Georgia, serif"
+        fontFamily="Inter, system-ui, sans-serif"
       >
         ?
       </text>
@@ -330,6 +330,32 @@ function HelpSupportPage() {
                 </p>
               </div>
               <ArrowRight className="w-4 h-4 text-[#2E6F95] shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.post('/onboarding/reset-all')
+                } catch {
+                  // Navigate anyway so user reaches dashboard
+                }
+                navigate('/dashboard')
+              }}
+              className="rounded-2xl border border-[#1F4D3A]/35 bg-[#F2F7F0] p-4 flex items-center gap-3.5 text-left hover:border-[#1F4D3A] cursor-pointer"
+            >
+              <span className="w-11 h-11 rounded-xl bg-[#1F4D3A] text-white flex items-center justify-center shrink-0">
+                <Lightbulb className="w-5 h-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="font-heading text-sm font-bold text-[#1F4D3A]">
+                  Take a Tour
+                </p>
+                <p className="text-xs text-[#4F5B53] mt-0.5">
+                  Replay Welcome &amp; all page tours.
+                </p>
+              </div>
+              <ArrowRight className="w-4 h-4 text-[#1F4D3A] shrink-0" />
             </button>
 
             <button

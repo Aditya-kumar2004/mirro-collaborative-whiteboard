@@ -10,5 +10,6 @@ export const config = {
   redisUrl: process.env.REDIS_URL || 'redis://127.0.0.1:6379',
   databaseUrl: process.env.DATABASE_URL || '',
   jwtSecret: process.env.JWT_SECRET || '',
+  enableEvalHooks: process.env.ENABLE_EVAL_HOOKS === 'true',
   instanceId: `rt-${process.pid}-${Math.random().toString(36).slice(2, 8)}`,
 }

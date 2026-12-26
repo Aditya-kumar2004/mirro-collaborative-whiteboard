@@ -105,13 +105,22 @@ async function reconstructBoardDoc(
   return { doc, latestSeq: lastSeq, nextVersion }
 }
 
-// GET /api/boards/:boardId/versions — list versions (any workspace member)
+// GET /api/boards/:boardId/versions — paginated version history (any workspace member)
 router.get('/:boardId/versions', async (req: AuthRequest, res: Response) => {
   const boardId = parseId(String(req.params.boardId))
   if (!boardId) {
     res.status(400).json({ message: 'Invalid board ID.' })
     return
   }
+
+  const rawPage = Number(req.query.page)
+  const rawLimit = Number(req.query.limit)
+  const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1
+  const limit =
+    Number.isInteger(rawLimit) && rawLimit > 0 && rawLimit <= 100
+      ? rawLimit
+      : 25
+  const offset = (page - 1) * limit
 
   try {
     const access = await getBoardAccess(boardId, req.user!.userId)
@@ -126,26 +135,36 @@ router.get('/:boardId/versions', async (req: AuthRequest, res: Response) => {
       return
     }
 
-    const result = await db.query(
-      `SELECT
-         s.id,
-         s.board_id,
-         s.version_number,
-         s.label,
-         s.last_seq,
-         s.object_count,
-         s.restored_from_id,
-         s.created_at,
-         u.id AS created_by_id,
-         u.first_name AS created_by_first_name,
-         u.last_name AS created_by_last_name,
-         u.email AS created_by_email
-       FROM board_snapshots s
-       LEFT JOIN users u ON u.id = s.created_by
-       WHERE s.board_id = $1
-       ORDER BY s.version_number DESC`,
-      [boardId]
-    )
+    const [countRes, result] = await Promise.all([
+      db.query(
+        `SELECT COUNT(*)::int AS total FROM board_snapshots WHERE board_id = $1`,
+        [boardId]
+      ),
+      db.query(
+        `SELECT
+           s.id,
+           s.board_id,
+           s.version_number,
+           s.label,
+           s.last_seq,
+           s.object_count,
+           s.restored_from_id,
+           s.created_at,
+           u.id AS created_by_id,
+           u.first_name AS created_by_first_name,
+           u.last_name AS created_by_last_name,
+           u.email AS created_by_email
+         FROM board_snapshots s
+         LEFT JOIN users u ON u.id = s.created_by
+         WHERE s.board_id = $1
+         ORDER BY s.version_number DESC
+         LIMIT $2 OFFSET $3`,
+        [boardId, limit, offset]
+      ),
+    ])
+
+    const total = Number(countRes.rows[0]?.total || 0)
+    const totalPages = Math.max(1, Math.ceil(total / limit))
 
     res.json({
       versions: result.rows.map((r) => ({
@@ -167,6 +186,7 @@ router.get('/:boardId/versions', async (req: AuthRequest, res: Response) => {
             }
           : null,
       })),
+      pagination: { page, limit, total, totalPages },
     })
   } catch (err) {
     console.error('List versions error:', err)

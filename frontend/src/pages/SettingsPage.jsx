@@ -26,6 +26,22 @@ import {
 import api from '../lib/api'
 import { logout, setCredentials } from '../store/authSlice'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
+import PageTour from '../components/onboarding/PageTour'
+
+const SETTINGS_TOUR_STEPS = [
+  {
+    target: 'settings-prefs',
+    title: 'Display & Workspace Preferences',
+    description:
+      'Choose your theme, language, and default board view (Grid or List).',
+  },
+  {
+    target: 'settings-logout',
+    title: 'Sign Out Safely',
+    description:
+      'Log out of your Mirro account anytime from this card or the profile menu.',
+  },
+]
 
 const SETTINGS_PREFS_KEY = 'mirro_ui_preferences'
 
@@ -411,7 +427,10 @@ function SettingsPage() {
               </section>
 
               {/* Preferences */}
-              <section className="rounded-2xl border border-[#E8E6E0] bg-white p-5 sm:p-6 space-y-4">
+              <section
+                data-tour="settings-prefs"
+                className="rounded-2xl border border-[#E8E6E0] bg-white p-5 sm:p-6 space-y-4"
+              >
                 <div className="flex items-start gap-3">
                   <SlidersHorizontal className="w-5 h-5 text-[#1F4D3A] mt-0.5 shrink-0" />
                   <div>
@@ -478,7 +497,10 @@ function SettingsPage() {
               </section>
 
               {/* Log Out Card */}
-              <section className="rounded-2xl border border-[#EBCFC4] bg-[#FCF2EE] p-5 flex flex-wrap items-center justify-between gap-4">
+              <section
+                data-tour="settings-logout"
+                className="rounded-2xl border border-[#EBCFC4] bg-[#FCF2EE] p-5 flex flex-wrap items-center justify-between gap-4"
+              >
                 <div className="flex items-center gap-3.5">
                   <span className="w-10 h-10 rounded-xl bg-white text-[#B5563A] flex items-center justify-center shrink-0">
                     <LogOut className="w-5 h-5" />
@@ -504,6 +526,8 @@ function SettingsPage() {
           </div>
         </main>
       </div>
+
+      <PageTour tutorialId="settings" steps={SETTINGS_TOUR_STEPS} />
     </div>
   )
 }

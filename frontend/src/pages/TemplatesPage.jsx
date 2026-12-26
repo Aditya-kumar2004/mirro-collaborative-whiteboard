@@ -23,6 +23,22 @@ import {
 import api from '../lib/api'
 import { logout, setCredentials } from '../store/authSlice'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
+import PageTour from '../components/onboarding/PageTour'
+
+const TEMPLATES_TOUR_STEPS = [
+  {
+    target: 'templates-cats',
+    title: 'Filter by Category',
+    description:
+      'Browse templates by brainstorming, architecture diagrams, planning, or workflows.',
+  },
+  {
+    target: 'templates-grid',
+    title: 'Launch a Template',
+    description:
+      'Click Use Template to create a brand-new board preloaded with that layout.',
+  },
+]
 import BoardThumbnail from '../components/dashboard/BoardThumbnail'
 import { CreateBoardModal } from '../components/boards/BoardModals'
 
@@ -323,7 +339,10 @@ function TemplatesPage() {
           </div>
 
           {/* Category Filter Chips */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            data-tour="templates-cats"
+            className="flex flex-wrap items-center gap-2"
+          >
             {categories.map(({ id, label, icon: Icon }) => {
               const active = category === id
               return (
@@ -360,7 +379,10 @@ function TemplatesPage() {
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+              <div
+            data-tour="templates-grid"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5"
+          >
                 {popularTemplates.map((t) => {
                   const isStarred = starred.includes(t.id)
                   return (
@@ -425,7 +447,10 @@ function TemplatesPage() {
                 selecting <strong>All Templates</strong>.
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+              <div
+            data-tour="templates-grid"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5"
+          >
                 {allTemplates.map((t) => {
                   const isStarred = starred.includes(t.id)
                   return (
@@ -475,6 +500,8 @@ function TemplatesPage() {
           onCreate={handleCreateBoard}
         />
       )}
+
+      <PageTour tutorialId="templates" steps={TEMPLATES_TOUR_STEPS} />
     </div>
   )
 }

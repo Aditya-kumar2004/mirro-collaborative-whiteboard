@@ -1,4 +1,5 @@
 import http from 'http'
+import crypto from 'crypto'
 import WebSocket, { WebSocketServer } from 'ws'
 import { config } from './config'
 import { authenticateWsRequest, pool } from './auth'
@@ -9,8 +10,33 @@ import { RoomManager } from './rooms'
 const bus = new RedisSyncBus()
 const rooms = new RoomManager(bus)
 
-const server = http.createServer((req, res) => {
-  if (req.url === '/health') {
+function expectedInternalKey(): string {
+  return crypto
+    .createHash('sha256')
+    .update(`mirro-eval:${config.jwtSecret}`)
+    .digest('hex')
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    req.on('data', (chunk) => chunks.push(chunk as Buffer))
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8')
+        resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {})
+      } catch (err) {
+        reject(err)
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || '/', `http://localhost:${config.port}`)
+
+  if (url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(
       JSON.stringify({
@@ -21,6 +47,78 @@ const server = http.createServer((req, res) => {
       })
     )
     return
+  }
+
+  // Internal eval hooks bridge — strictly gated by shared secret + JWT_SECRET hash
+  const match = url.pathname.match(
+    /^\/internal\/boards\/(\d+)\/objects(?:\/([^/]+))?$/
+  )
+  if (match) {
+    const suppliedKey = String(req.headers['x-internal-key'] || '')
+    const expected = expectedInternalKey()
+    if (
+      !config.jwtSecret ||
+      suppliedKey.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(suppliedKey), Buffer.from(expected))
+    ) {
+      res.writeHead(403, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ message: 'Forbidden' }))
+      return
+    }
+
+    const boardId = Number(match[1])
+    const objectId = match[2] ? decodeURIComponent(match[2]) : null
+
+    try {
+      if (req.method === 'GET' && !objectId) {
+        const objects = await rooms.getBoardObjects(boardId)
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ objects }))
+        return
+      }
+
+      if (req.method === 'POST' && !objectId) {
+        const body = await readJsonBody(req)
+        const record = body.record as Record<string, unknown> | undefined
+        const userId = Number(body.userId || 0)
+        if (!record || typeof record.id !== 'string') {
+          res.writeHead(400, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ message: 'Invalid object record.' }))
+          return
+        }
+        const saved = await rooms.putBoardObject(boardId, record, userId)
+        res.writeHead(201, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ object: saved }))
+        return
+      }
+
+      if (req.method === 'PATCH' && objectId) {
+        const body = await readJsonBody(req)
+        const patch = (body.patch || {}) as Record<string, unknown>
+        const userId = Number(body.userId || 0)
+        const updated = await rooms.patchBoardObject(boardId, objectId, patch, userId)
+        if (!updated) {
+          res.writeHead(404, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ message: 'Object not found on this board.' }))
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ object: updated }))
+        return
+      }
+
+      res.writeHead(405, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ message: 'Method Not Allowed' }))
+      return
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          message: (err as Error).message || 'Realtime internal error.',
+        })
+      )
+      return
+    }
   }
 
   res.writeHead(404)

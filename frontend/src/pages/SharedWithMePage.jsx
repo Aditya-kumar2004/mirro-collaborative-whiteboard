@@ -25,6 +25,21 @@ import {
   workspaceColorStyles,
 } from '../lib/workspaceStyles'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
+import PageTour from '../components/onboarding/PageTour'
+
+const SHARED_TOUR_STEPS = [
+  {
+    target: 'shared-search',
+    title: 'Search Shared Items',
+    description:
+      'Quickly find workspaces and boards teammates shared with you by title or owner name.',
+  },
+  {
+    title: 'Check Your Role & Access',
+    description:
+      'Every shared board shows your exact role (Editor, Commenter, or Viewer) and last edited time.',
+  },
+]
 import BoardThumbnail from '../components/dashboard/BoardThumbnail'
 
 const sharedRoleBadge = {
@@ -295,6 +310,7 @@ function SharedWithMePage() {
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#7A7A72] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
+                data-tour="shared-search"
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -700,6 +716,8 @@ function SharedWithMePage() {
           )}
         </main>
       </div>
+
+      <PageTour tutorialId="shared" steps={SHARED_TOUR_STEPS} />
     </div>
   )
 }

@@ -18,6 +18,37 @@ import {
   roleBadgeStyles,
   workspaceColorStyles,
 } from '../../lib/workspaceStyles'
+import Pagination from '../common/Pagination'
+import PageTour from '../onboarding/PageTour'
+
+const WORKSPACES_TOUR_STEPS = [
+  {
+    target: 'ws-create-btn',
+    title: 'Create a Workspace',
+    description:
+      'Organize your team boards, projects, and roles inside separate workspaces.',
+  },
+  {
+    target: 'ws-tabs',
+    title: 'Filter Workspaces',
+    description:
+      'Switch between My Workspaces, Shared with Me, and All Workspaces.',
+  },
+  {
+    target: 'ws-list-panel',
+    title: 'Select a Workspace',
+    description:
+      'Click any workspace card to preview it, or use Edit and Delete icons if you are the Owner.',
+  },
+  {
+    target: 'ws-preview-panel',
+    title: 'Details & Team Preview',
+    description:
+      'See real board count, member count, roles, and click Open Details to manage members and invites.',
+  },
+]
+
+const WS_PAGE_SIZE = 6
 
 function WorkspacesView({
   workspaces,
@@ -28,6 +59,7 @@ function WorkspacesView({
 }) {
   const navigate = useNavigate()
   const [filterTab, setFilterTab] = useState('mine') // 'mine' | 'shared' | 'all'
+  const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState(null)
   const [details, setDetails] = useState(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
@@ -36,6 +68,12 @@ function WorkspacesView({
   const shared = workspaces.filter((w) => !w.is_owner)
   const list =
     filterTab === 'mine' ? mine : filterTab === 'shared' ? shared : workspaces
+  const totalPages = Math.max(1, Math.ceil(list.length / WS_PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedList = list.slice(
+    (safePage - 1) * WS_PAGE_SIZE,
+    safePage * WS_PAGE_SIZE
+  )
 
   const activeId =
     list.find((w) => w.id === selectedId)?.id || list[0]?.id || null
@@ -85,6 +123,7 @@ function WorkspacesView({
 
           <button
             type="button"
+            data-tour="ws-create-btn"
             onClick={onOpenCreate}
             className="inline-flex items-center gap-2 rounded-lg bg-[#1F4D3A] px-4 py-2.5 text-sm font-semibold text-[#FAF8F4] hover:bg-[#16382A] transition-colors cursor-pointer"
           >
@@ -94,14 +133,20 @@ function WorkspacesView({
         </div>
 
         {/* Underline Filter Tabs */}
-        <div className="flex items-center gap-5 border-b border-[#E8E6E0] overflow-x-auto">
+        <div
+          data-tour="ws-tabs"
+          className="flex items-center gap-5 border-b border-[#E8E6E0] overflow-x-auto"
+        >
           {tabs.map(({ id, label, icon: Icon }) => {
             const active = filterTab === id
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => setFilterTab(id)}
+                onClick={() => {
+                  setFilterTab(id)
+                  setPage(1)
+                }}
                 className={`relative pb-3 inline-flex items-center gap-2 text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   active
                     ? 'text-[#1F4D3A]'
@@ -119,6 +164,7 @@ function WorkspacesView({
         </div>
 
         {/* Workspace Cards */}
+        <div data-tour="ws-list-panel">
         {loading ? (
           <div className="rounded-xl border border-[#E8E6E0] bg-white p-8 text-center text-sm text-[#555550]">
             Loading workspaces...
@@ -146,7 +192,7 @@ function WorkspacesView({
           </div>
         ) : (
           <div className="space-y-3">
-            {list.map((ws) => {
+            {pagedList.map((ws) => {
               const color =
                 workspaceColorStyles[ws.color] || workspaceColorStyles.sage
               const isSelected = ws.id === activeId
@@ -217,12 +263,21 @@ function WorkspacesView({
                 </div>
               )
             })}
+            <Pagination
+              page={safePage}
+              totalPages={totalPages}
+              total={list.length}
+              limit={WS_PAGE_SIZE}
+              label="workspaces"
+              onPageChange={setPage}
+            />
           </div>
         )}
+        </div>
       </div>
 
       {/* Right Preview Panel */}
-      <div className="xl:col-span-5">
+      <div data-tour="ws-preview-panel" className="xl:col-span-5">
         {detailsLoading ? (
           <div className="rounded-2xl border border-[#E8E6E0] bg-white p-8 text-center text-sm text-[#555550]">
             Loading workspace details...
@@ -336,8 +391,10 @@ function WorkspacesView({
             {/* Open Full Workspace Page */}
             <div className="pt-2 border-t border-[#E8E6E0] flex items-center justify-between gap-3">
               <span className="text-xs text-[#6B6B65]">
-                Boards ({activeDetails.board_count}) &bull; Board management
-                coming next
+                {activeDetails.board_count}{' '}
+                {activeDetails.board_count === 1 ? 'board' : 'boards'} &bull;{' '}
+                {activeDetails.member_count}{' '}
+                {activeDetails.member_count === 1 ? 'member' : 'members'}
               </span>
               <button
                 type="button"
@@ -351,6 +408,8 @@ function WorkspacesView({
           </div>
         )}
       </div>
+
+      <PageTour tutorialId="workspaces" steps={WORKSPACES_TOUR_STEPS} />
     </div>
   )
 }

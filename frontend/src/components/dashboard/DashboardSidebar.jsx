@@ -8,9 +8,9 @@ import {
   LayoutGrid,
   Monitor,
   Settings,
-  Sparkles,
   Star,
   Users,
+  Wand2,
   X,
 } from 'lucide-react'
 
@@ -22,7 +22,6 @@ const mainItems = [
   { id: 'starred', label: 'Starred', icon: Star },
   { id: 'notifications', label: 'Notifications', icon: Bell, badge: true },
   { id: 'templates', label: 'Templates', icon: LayoutGrid },
-  { id: 'ai', label: 'AI Facilitator', icon: Sparkles },
 ]
 
 const secondaryItems = [
@@ -155,25 +154,37 @@ function DashboardSidebar({
       </nav>
 
       {/* Bottom AI Promo Card */}
-      <div className="mt-4 rounded-xl border border-[#DCE4D8] bg-[#F2F6F0] p-4">
-        <div className="w-full h-14 rounded-lg bg-[#E4EDE0] border border-[#CFDDCB] flex items-center justify-center mb-3 relative">
-          <Sparkles className="w-6 h-6 text-[#1F4D3A]" strokeWidth={1.7} />
-          <span className="absolute right-2.5 top-2 w-1.5 h-1.5 rounded-full bg-[#B5563A]" />
+      <div
+        data-tour="ai-promo"
+        className={`mt-4 rounded-2xl border bg-white p-3 shadow-[0_4px_16px_rgba(31,77,58,0.06)] transition-colors ${
+          activeTab === 'ai' ? 'border-[#1F4D3A]/60' : 'border-[#CFE0CC]'
+        }`}
+      >
+        <div className="w-full h-[108px] rounded-xl overflow-hidden bg-gradient-to-b from-[#EDF6EB] to-[#DCECD8] mb-3">
+          <img
+            src="/images/mirro-ai-card-banner.jpg"
+            alt="Mirro AI Facilitator"
+            className="w-full h-full object-cover"
+          />
         </div>
-        <p className="font-heading text-[15px] font-bold text-[#222222]">
-          Try AI Facilitator
-        </p>
-        <p className="mt-1 text-[12.5px] leading-[1.45] text-[#4F4F49]">
-          Cluster ideas, generate diagrams and summarize your boards.
-        </p>
-        <button
-          type="button"
-          onClick={() => handleClick('ai')}
-          className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#1F4D3A] bg-white px-3 py-2 text-[13px] font-semibold text-[#1F4D3A] hover:bg-[#1F4D3A] hover:text-white transition-colors cursor-pointer"
-        >
-          <span>Explore AI</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="px-1">
+          <p className="font-heading text-[16px] font-bold text-[#14432E] leading-tight">
+            Try AI Facilitator
+          </p>
+          <div className="ml-auto mr-5 -mt-0.5 mb-2 h-[2.5px] w-7 rounded-full bg-[#7DBA82] -rotate-3" />
+          <p className="text-[12px] leading-[1.45] text-[#565A55]">
+            Cluster ideas, generate diagrams and summarize your boards.
+          </p>
+          <button
+            type="button"
+            onClick={() => handleClick('ai')}
+            className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#0F4A2E] px-3 py-2.5 text-[13px] font-semibold text-white shadow-[0_4px_12px_rgba(15,74,46,0.2)] hover:bg-[#16382A] transition-colors cursor-pointer"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span>Explore AI</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   )

@@ -23,7 +23,10 @@ function EditorBottomToolbar({
   onSelectTool,
 }) {
   return (
-    <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 rounded-2xl border border-[#E2DFD7] bg-white/95 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(34,34,34,0.06)]">
+    <div
+      data-tour="ed-bottom-tools"
+      className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 rounded-2xl border border-[#E2DFD7] bg-white/95 px-2.5 py-1.5 shadow-[0_8px_24px_rgba(34,34,34,0.06)]"
+    >
       {/* Undo / Redo */}
       <button
         type="button"

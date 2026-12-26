@@ -2,9 +2,17 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, History, RotateCcw, Save, X } from 'lucide-react'
 import api from '../../lib/api'
 import { formatRelativeTime } from '../../lib/workspaceStyles'
+import Pagination from '../common/Pagination'
 
 function VersionHistoryPanel({ board, onClose, onNotice }) {
   const [versions, setVersions] = useState([])
+  const [page, setPage] = useState(1)
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 8,
+    total: 0,
+    totalPages: 1,
+  })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [restoringId, setRestoringId] = useState(null)
@@ -15,10 +23,13 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
   const isOwner = board.my_role === 'owner'
   const canSave = board.my_role === 'owner' || board.my_role === 'editor'
 
-  async function refresh() {
+  async function refresh(targetPage = page) {
     try {
-      const res = await api.get(`/boards/${board.id}/versions`)
+      const res = await api.get(`/boards/${board.id}/versions`, {
+        params: { page: targetPage, limit: 8 },
+      })
       setVersions(res.data.versions || [])
+      if (res.data.pagination) setPagination(res.data.pagination)
       setError('')
     } catch (err) {
       setError(
@@ -32,10 +43,13 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
   useEffect(() => {
     let cancelled = false
     api
-      .get(`/boards/${board.id}/versions`)
+      .get(`/boards/${board.id}/versions`, {
+        params: { page, limit: 8 },
+      })
       .then((res) => {
         if (!cancelled) {
           setVersions(res.data.versions || [])
+          if (res.data.pagination) setPagination(res.data.pagination)
           setError('')
         }
       })
@@ -52,7 +66,7 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
     return () => {
       cancelled = true
     }
-  }, [board.id])
+  }, [board.id, page])
 
   async function handleSaveSnapshot(e) {
     e.preventDefault()
@@ -64,7 +78,8 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
         label: label.trim() || undefined,
       })
       setLabel('')
-      await refresh()
+      setPage(1)
+      await refresh(1)
       onNotice?.('Snapshot checkpoint saved.')
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to save snapshot.')
@@ -83,7 +98,8 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
         `/boards/${board.id}/versions/${version.id}/restore`
       )
       setConfirmVersion(null)
-      await refresh()
+      setPage(1)
+      await refresh(1)
       onNotice?.(res.data.message || 'Version restored.')
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to restore version.')
@@ -168,7 +184,7 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
               <div
                 key={v.id}
                 className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 ${
-                  idx === 0
+                  page === 1 && idx === 0
                     ? 'border-[#C9DCC5] bg-[#F2F7F0]'
                     : 'border-[#E8E6E0] bg-white'
                 }`}
@@ -181,7 +197,7 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
                     <p className="text-xs font-bold text-[#222222] truncate">
                       {v.label}
                     </p>
-                    {idx === 0 && (
+                    {page === 1 && idx === 0 && (
                       <span className="text-[10px] font-semibold text-[#1F4D3A]">
                         Latest
                       </span>
@@ -194,7 +210,7 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
                   </p>
                 </div>
 
-                {isOwner && idx !== 0 && (
+                {isOwner && !(page === 1 && idx === 0) && (
                   <button
                     type="button"
                     disabled={restoringId === v.id}
@@ -209,6 +225,19 @@ function VersionHistoryPanel({ board, onClose, onNotice }) {
             ))
           )}
         </div>
+
+        {pagination.totalPages > 1 && (
+          <div className="px-5 py-3 border-t border-[#E8E6E0] bg-[#FAF8F4]">
+            <Pagination
+              page={page}
+              totalPages={pagination.totalPages}
+              total={pagination.total}
+              limit={pagination.limit}
+              label="versions"
+              onPageChange={setPage}
+            />
+          </div>
+        )}
       </div>
 
       {/* Professional In-App Restore Confirmation Card */}

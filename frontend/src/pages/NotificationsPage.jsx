@@ -22,24 +22,35 @@ import api from '../lib/api'
 import { logout, setCredentials } from '../store/authSlice'
 import { formatRelativeTime } from '../lib/workspaceStyles'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
+import PageTour from '../components/onboarding/PageTour'
 
-const PREFS_KEY = 'mirro_notification_prefs'
+const NOTIFICATIONS_TOUR_STEPS = [
+  {
+    target: 'notif-tabs',
+    title: 'Filter Activity',
+    description:
+      'Switch between All, Mentions, Invites, Updates, and System notifications.',
+  },
+  {
+    target: 'notif-mark-read',
+    title: 'Mark All as Read',
+    description:
+      'Clear unread badges across your entire notification feed in one click.',
+  },
+  {
+    target: 'notif-prefs',
+    title: 'Notification Preferences',
+    description:
+      'Saved to your account across devices — control your email, in-app, mention, invite, and board update alerts anytime.',
+  },
+]
 
 const defaultPrefs = {
-  email: true,
-  inApp: true,
-  mentions: true,
-  invites: true,
-  updates: true,
-}
-
-function loadPrefs() {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY)
-    return raw ? { ...defaultPrefs, ...JSON.parse(raw) } : defaultPrefs
-  } catch {
-    return defaultPrefs
-  }
+  email_enabled: true,
+  in_app_enabled: true,
+  mentions_enabled: true,
+  workspace_invites_enabled: true,
+  board_updates_enabled: true,
 }
 
 function Toggle({ checked, onChange, label }) {
@@ -74,7 +85,8 @@ function NotificationsPage() {
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('all') // 'all' | 'mentions' | 'invites' | 'updates' | 'system'
   const [search, setSearch] = useState('')
-  const [prefs, setPrefs] = useState(loadPrefs)
+  const [prefs, setPrefs] = useState(defaultPrefs)
+  const [savingPrefs, setSavingPrefs] = useState(false)
   const [notice, setNotice] = useState('')
   const [busyId, setBusyId] = useState(null)
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -105,11 +117,15 @@ function NotificationsPage() {
     Promise.all([
       api.get('/invitations/mine').catch(() => ({ data: { invitations: [] } })),
       api.get('/notifications').catch(() => ({ data: { notifications: [] } })),
+      api.get('/notifications/preferences').catch(() => ({ data: { preferences: null } })),
     ])
-      .then(([invRes, notifRes]) => {
+      .then(([invRes, notifRes, prefsRes]) => {
         if (cancelled) return
         setInvitations(invRes.data.invitations || [])
         setNotifications(notifRes.data.notifications || [])
+        if (prefsRes.data?.preferences) {
+          setPrefs({ ...defaultPrefs, ...prefsRes.data.preferences })
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -121,15 +137,31 @@ function NotificationsPage() {
   }, [navigate, dispatch, user])
 
   function updatePref(key, value) {
-    setPrefs((prev) => {
-      const next = { ...prev, [key]: value }
-      try {
-        localStorage.setItem(PREFS_KEY, JSON.stringify(next))
-      } catch {
-        // Ignore storage quota issues
+    setPrefs((prev) => ({ ...prev, [key]: value }))
+  }
+
+  async function handleSavePreferences() {
+    if (savingPrefs) return
+    setSavingPrefs(true)
+    try {
+      const res = await api.patch('/notifications/preferences', {
+        email_enabled: Boolean(prefs.email_enabled),
+        in_app_enabled: Boolean(prefs.in_app_enabled),
+        mentions_enabled: Boolean(prefs.mentions_enabled),
+        workspace_invites_enabled: Boolean(prefs.workspace_invites_enabled),
+        board_updates_enabled: Boolean(prefs.board_updates_enabled),
+      })
+      if (res.data?.preferences) {
+        setPrefs({ ...defaultPrefs, ...res.data.preferences })
       }
-      return next
-    })
+      showNotice('Notification preferences saved.')
+    } catch (err) {
+      showNotice(
+        err.response?.data?.message || 'Unable to save preferences right now.'
+      )
+    } finally {
+      setSavingPrefs(false)
+    }
   }
 
   async function handleAcceptInvite(inv) {
@@ -357,7 +389,10 @@ function NotificationsPage() {
           </div>
 
           {/* Tabs + Mark all as read */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E8E6E0] pb-2.5">
+          <div
+            data-tour="notif-tabs"
+            className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E8E6E0] pb-2.5"
+          >
             <div className="flex flex-wrap items-center gap-5">
               {tabs.map(({ id, label, icon: Icon }) => {
                 const isActive = activeTab === id
@@ -384,6 +419,7 @@ function NotificationsPage() {
 
             <button
               type="button"
+              data-tour="notif-mark-read"
               onClick={handleMarkAllRead}
               disabled={unreadCount === 0}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8D5CE] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1F4D3A] hover:bg-[#EEF5EC] disabled:opacity-50 cursor-pointer"
@@ -561,7 +597,10 @@ function NotificationsPage() {
               </div>
 
               {/* Notification Preferences */}
-              <div className="rounded-2xl border border-[#E8E6E0] bg-white p-5 space-y-4">
+              <div
+                data-tour="notif-prefs"
+                className="rounded-2xl border border-[#E8E6E0] bg-white p-5 space-y-4"
+              >
                 <div className="flex items-center gap-2">
                   <Settings className="w-4 h-4 text-[#1F4D3A]" />
                   <h2 className="font-heading text-base font-bold text-[#222222]">
@@ -571,20 +610,28 @@ function NotificationsPage() {
 
                 <div className="space-y-3.5 text-sm">
                   {[
-                    { key: 'email', label: 'Email notifications', icon: Mail },
                     {
-                      key: 'inApp',
+                      key: 'email_enabled',
+                      label: 'Email notifications',
+                      icon: Mail,
+                    },
+                    {
+                      key: 'in_app_enabled',
                       label: 'In-app notifications',
                       icon: Monitor,
                     },
-                    { key: 'mentions', label: 'Mentions', icon: AtSign },
                     {
-                      key: 'invites',
+                      key: 'mentions_enabled',
+                      label: 'Mentions',
+                      icon: AtSign,
+                    },
+                    {
+                      key: 'workspace_invites_enabled',
                       label: 'Workspace invites',
                       icon: Users,
                     },
                     {
-                      key: 'updates',
+                      key: 'board_updates_enabled',
                       label: 'Board updates',
                       icon: RefreshCw,
                     },
@@ -598,7 +645,7 @@ function NotificationsPage() {
                         {label}
                       </span>
                       <Toggle
-                        checked={prefs[key]}
+                        checked={Boolean(prefs[key])}
                         onChange={(v) => updatePref(key, v)}
                         label={label}
                       />
@@ -608,12 +655,11 @@ function NotificationsPage() {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    showNotice('Preferences saved locally on this device.')
-                  }
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#1F4D3A] bg-white py-2 text-xs font-semibold text-[#1F4D3A] hover:bg-[#1F4D3A] hover:text-white transition-colors cursor-pointer"
+                  disabled={savingPrefs || loading}
+                  onClick={handleSavePreferences}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#1F4D3A] bg-white py-2 text-xs font-semibold text-[#1F4D3A] hover:bg-[#1F4D3A] hover:text-white disabled:opacity-55 transition-colors cursor-pointer"
                 >
-                  <span>Save Preferences</span>
+                  <span>{savingPrefs ? 'Saving…' : 'Save Preferences'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -621,6 +667,8 @@ function NotificationsPage() {
           </div>
         </main>
       </div>
+
+      <PageTour tutorialId="notifications" steps={NOTIFICATIONS_TOUR_STEPS} />
     </div>
   )
 }

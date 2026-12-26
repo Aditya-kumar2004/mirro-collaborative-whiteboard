@@ -31,6 +31,35 @@ import { formatRelativeTime } from '../lib/workspaceStyles'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
 import BoardThumbnail from '../components/dashboard/BoardThumbnail'
 import BoardsEmptyState from '../components/boards/BoardsEmptyState'
+import Pagination from '../components/common/Pagination'
+import PageTour from '../components/onboarding/PageTour'
+
+const BOARDS_TOUR_STEPS = [
+  {
+    target: 'boards-create-btn',
+    title: 'Create a Board',
+    description:
+      'Start from a blank canvas or template and invite your team to collaborate live.',
+  },
+  {
+    target: 'boards-tabs',
+    title: 'Organize & Filter Tabs',
+    description:
+      'Switch between My Boards, Shared with Me, Starred, Recent, and All Boards.',
+  },
+  {
+    target: 'boards-filters',
+    title: 'Workspace Filter & Search',
+    description:
+      'Narrow down boards by workspace, template, or keyword in seconds.',
+  },
+  {
+    target: 'boards-overview',
+    title: 'Board Overview',
+    description:
+      'Track your total owned, shared, and starred boards from real PostgreSQL counts.',
+  },
+]
 import {
   CreateBoardModal,
   DeleteBoardModal,
@@ -38,6 +67,8 @@ import {
   RenameBoardModal,
   ShareBoardModal,
 } from '../components/boards/BoardModals'
+
+const BOARDS_PAGE_SIZE = 9
 
 function BoardsPage() {
   const { workspaceId: routeWorkspaceId } = useParams()
@@ -54,6 +85,7 @@ function BoardsPage() {
   const [templateFilter, setTemplateFilter] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [viewMode, setViewMode] = useState('grid') // 'grid' | 'list'
+  const [page, setPage] = useState(1)
   const [openMenuId, setOpenMenuId] = useState(null)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
@@ -236,6 +268,15 @@ function BoardsPage() {
           : activeTab === 'recent'
             ? recentBoards
             : boards
+  const totalPages = Math.max(
+    1,
+    Math.ceil(displayedBoards.length / BOARDS_PAGE_SIZE)
+  )
+  const safePage = Math.min(page, totalPages)
+  const pagedBoards = displayedBoards.slice(
+    (safePage - 1) * BOARDS_PAGE_SIZE,
+    safePage * BOARDS_PAGE_SIZE
+  )
 
   const tabs = [
     { id: 'mine', label: `My Boards (${myBoards.length})`, icon: Monitor },
@@ -377,6 +418,7 @@ function BoardsPage() {
 
                 <button
                   type="button"
+                  data-tour="boards-create-btn"
                   onClick={() =>
                     workspaces.length > 0
                       ? setModal('create')
@@ -390,14 +432,20 @@ function BoardsPage() {
               </div>
 
               {/* Navigation Tabs */}
-              <div className="flex items-center gap-5 border-b border-[#E8E6E0] overflow-x-auto">
+              <div
+                data-tour="boards-tabs"
+                className="flex items-center gap-5 border-b border-[#E8E6E0] overflow-x-auto"
+              >
                 {tabs.map(({ id, label, icon: Icon }) => {
                   const active = activeTab === id
                   return (
                     <button
                       key={id}
                       type="button"
-                      onClick={() => setActiveTab(id)}
+                      onClick={() => {
+                        setActiveTab(id)
+                        setPage(1)
+                      }}
                       className={`relative pb-3 inline-flex items-center gap-2 text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                         active
                           ? 'text-[#1F4D3A]'
@@ -415,7 +463,10 @@ function BoardsPage() {
               </div>
 
               {/* Filters & Search Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                data-tour="boards-filters"
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <select
                     value={workspaceFilter}
@@ -527,7 +578,7 @@ function BoardsPage() {
                     </button>
                   )}
 
-                  {displayedBoards.map((board) => {
+                  {pagedBoards.map((board) => {
                     const canEdit =
                       board.my_role === 'owner' || board.my_role === 'editor'
                     const canDelete =
@@ -703,7 +754,7 @@ function BoardsPage() {
               ) : (
                 /* List View */
                 <div className="rounded-2xl border border-[#E8E6E0] bg-white divide-y divide-[#F0EEE9]">
-                  {displayedBoards.map((board) => {
+                  {pagedBoards.map((board) => {
                     const canEdit =
                       board.my_role === 'owner' || board.my_role === 'editor'
                     const canDelete =
@@ -785,12 +836,26 @@ function BoardsPage() {
                   })}
                 </div>
               )}
+
+              {displayedBoards.length > 0 && (
+                <Pagination
+                  page={safePage}
+                  totalPages={totalPages}
+                  total={displayedBoards.length}
+                  limit={BOARDS_PAGE_SIZE}
+                  label="boards"
+                  onPageChange={setPage}
+                />
+              )}
             </div>
 
             {/* Right Sidebar Rail */}
             <div className="xl:col-span-3 space-y-5">
               {/* Board Overview */}
-              <section className="rounded-2xl border border-[#E8E6E0] bg-white p-5">
+              <section
+                data-tour="boards-overview"
+                className="rounded-2xl border border-[#E8E6E0] bg-white p-5"
+              >
                 <h2 className="font-heading text-lg font-bold text-[#222222] mb-4">
                   Board Overview
                 </h2>
@@ -861,6 +926,7 @@ function BoardsPage() {
                 </h2>
                 <button
                   type="button"
+                  data-tour="boards-create-btn"
                   onClick={() =>
                     workspaces.length > 0
                       ? setModal('create')
@@ -873,6 +939,7 @@ function BoardsPage() {
                 </button>
                 <button
                   type="button"
+                  data-tour="boards-create-btn"
                   onClick={() => handleSidebarSelect('templates')}
                   className="w-full inline-flex items-center gap-2.5 rounded-lg border border-[#E2DFD7] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-semibold text-[#222222] hover:border-[#1F4D3A] hover:text-[#1F4D3A] cursor-pointer"
                 >
@@ -881,6 +948,7 @@ function BoardsPage() {
                 </button>
                 <button
                   type="button"
+                  data-tour="boards-create-btn"
                   onClick={() => handleSidebarSelect('workspaces')}
                   className="w-full inline-flex items-center gap-2.5 rounded-lg border border-[#E2DFD7] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-semibold text-[#222222] hover:border-[#1F4D3A] hover:text-[#1F4D3A] cursor-pointer"
                 >
@@ -889,6 +957,7 @@ function BoardsPage() {
                 </button>
                 <button
                   type="button"
+                  data-tour="boards-create-btn"
                   onClick={() => handleSidebarSelect('settings')}
                   className="w-full inline-flex items-center gap-2.5 rounded-lg border border-[#E2DFD7] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-semibold text-[#222222] hover:border-[#1F4D3A] hover:text-[#1F4D3A] cursor-pointer"
                 >
@@ -950,6 +1019,8 @@ function BoardsPage() {
           }}
         />
       )}
+
+      <PageTour tutorialId="boards" steps={BOARDS_TOUR_STEPS} />
     </div>
   )
 }

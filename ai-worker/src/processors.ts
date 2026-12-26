@@ -191,7 +191,7 @@ export async function processDiagramJob(inputMeta: { prompt?: string }) {
   }
 
   const raw = await callLlmJson(
-    'You are a software architect creating clean, readable whiteboard diagrams. Return ONLY valid JSON with shape: {"title":"Diagram Title","nodes":[{"id":"n1","type":"rect","label":"Label","x":100,"y":120,"w":180,"h":86,"color":"light-blue"}],"edges":[{"from":"n1","to":"n2","label":"optional"}]}. Allowed node types: rect, ellipse, sticky, text. Allowed colors: yellow, light-green, green, orange, light-blue, blue, light-red, black, grey. Arrange nodes cleanly left-to-right or top-to-bottom without overlapping (spacing ~260px X, ~170px Y).',
+    'You are a software architect creating clean, readable whiteboard diagrams. Return ONLY valid JSON with shape: {"title":"Diagram Title","nodes":[{"id":"n1","type":"rect","label":"Label","x":100,"y":120,"w":190,"h":90,"color":"light-blue"}],"edges":[{"from":"n1","to":"n2","label":"optional"}]}. Allowed node types: rect, ellipse, sticky, text. Allowed colors: yellow, light-green, green, orange, light-blue, blue, light-red, black, grey. Arrange nodes cleanly left-to-right or top-to-bottom with generous spacing (~340px X, ~230px Y) and no overlapping. Keep edge labels short (1-3 words max).',
     `Generate an editable diagram for:\n${prompt}`
   )
 

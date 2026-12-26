@@ -51,12 +51,14 @@ function formatSummaryText(summary) {
 
 function EditorRightSidebar({
   boardId,
+  initialAiJobId = null,
   selectedObjectId,
   selectedNoteIds = [],
   onApplyAiResult,
   onFocusObject,
   activeTab,
   onSelectTab,
+  onClose,
   members,
   currentUser,
   boardRole,
@@ -77,6 +79,7 @@ function EditorRightSidebar({
   const [submittingAi, setSubmittingAi] = useState(false)
   const [applyingAi, setApplyingAi] = useState(false)
   const [copiedSummary, setCopiedSummary] = useState(false)
+  const activeJobCardRef = useRef(null)
 
   const canComment =
     boardRole === 'owner' ||
@@ -139,6 +142,18 @@ function EditorRightSidebar({
         const list = res.data.jobs || []
         setAiJobs(list)
         setActiveAiJob((prev) => {
+          if (initialAiJobId) {
+            const match = list.find((j) => Number(j.id) === Number(initialAiJobId))
+            if (match) {
+              setTimeout(() => {
+                activeJobCardRef.current?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'center',
+                })
+              }, 150)
+              return match
+            }
+          }
           if (prev && list.some((j) => j.id === prev.id)) {
             return list.find((j) => j.id === prev.id)
           }
@@ -149,7 +164,7 @@ function EditorRightSidebar({
     return () => {
       cancelled = true
     }
-  }, [boardId, activeTab])
+  }, [boardId, activeTab, initialAiJobId])
 
   // Poll active pending/processing AI job every 1.2s
   useEffect(() => {
@@ -316,9 +331,33 @@ function EditorRightSidebar({
   }
 
   return (
-    <aside className="hidden md:flex flex-col w-[310px] lg:w-[340px] shrink-0 border-l border-[#E8E6E0] bg-white h-full overflow-hidden">
-      {/* Tabs */}
-      <div className="grid grid-cols-3 border-b border-[#E8E6E0] shrink-0">
+    <>
+      {/* Mobile backdrop */}
+      <div
+        onClick={onClose}
+        aria-hidden="true"
+        className="fixed inset-0 z-40 bg-black/30 md:hidden"
+      />
+      <aside className="fixed right-0 top-0 bottom-0 z-50 w-[90vw] max-w-[340px] shadow-2xl md:static md:z-auto md:w-[310px] lg:w-[340px] md:shadow-none flex flex-col shrink-0 border-l border-[#E8E6E0] bg-white h-full overflow-hidden">
+        {/* Mobile header with close button */}
+        <div className="flex md:hidden items-center justify-between px-4 py-2.5 border-b border-[#E8E6E0] bg-[#FAF8F4] shrink-0">
+          <span className="text-xs font-bold uppercase tracking-wide text-[#1F4D3A]">
+            Board Panel
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close panel"
+            className="p-1.5 rounded-lg text-[#4F4F49] hover:bg-[#ECEAE4] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        {/* Tabs */}
+        <div
+          data-tour="ed-right-tabs"
+          className="grid grid-cols-3 border-b border-[#E8E6E0] shrink-0"
+        >
         {[
           { id: 'ai', label: 'AI', icon: Sparkles },
           {
@@ -355,9 +394,13 @@ function EditorRightSidebar({
       {activeTab === 'ai' && (
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           <div>
-            <h2 className="font-heading text-lg font-bold text-[#222222] flex items-center gap-1.5">
+            <h2 className="font-heading text-lg font-bold text-[#222222] flex items-center gap-2">
+              <img
+                src="/images/mirro-ai-logo.jpg"
+                alt="Mirro AI Facilitator"
+                className="w-7 h-7 rounded-lg object-contain mix-blend-multiply shrink-0"
+              />
               <span>AI Facilitator</span>
-              <Sparkles className="w-4 h-4 text-[#B5563A]" />
             </h2>
             <p className="mt-1 text-xs text-[#555550]">
               Cluster ideas, generate editable diagrams, and summarize this
@@ -478,7 +521,10 @@ function EditorRightSidebar({
 
           {/* Active Job Status / Preview */}
           {activeAiJob && (
-            <div className="rounded-xl border border-[#D8D5CE] bg-white p-3.5 space-y-2.5 shadow-xs">
+            <div
+              ref={activeJobCardRef}
+              className="rounded-xl border border-[#D8D5CE] bg-white p-3.5 space-y-2.5 shadow-xs"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#222222] capitalize">
                   {activeAiJob.job_type} job #{activeAiJob.id}
@@ -647,32 +693,92 @@ function EditorRightSidebar({
             </div>
           )}
 
-          {/* Recent jobs selector */}
-          {aiJobs.length > 1 && (
-            <div className="space-y-1.5 pt-1 border-t border-[#F0EEE9]">
-              <p className="text-[10.5px] font-semibold uppercase tracking-wide text-[#6B6B65]">
-                Recent Runs
-              </p>
-              <div className="space-y-1">
-                {aiJobs.slice(0, 5).map((j) => (
-                  <button
-                    key={j.id}
-                    type="button"
-                    onClick={() => setActiveAiJob(j)}
-                    className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[11px] cursor-pointer border ${
-                      activeAiJob?.id === j.id
-                        ? 'border-[#1F4D3A] bg-[#EEF5EC] text-[#1F4D3A] font-semibold'
-                        : 'border-transparent hover:bg-[#FAF8F4] text-[#4F4F49]'
-                    }`}
-                  >
-                    <span className="capitalize">
-                      {j.job_type} #{j.id}
-                    </span>
-                    <span className="text-[10px] capitalize opacity-80">
-                      {j.status}
-                    </span>
-                  </button>
-                ))}
+          {/* Recent Runs */}
+          {aiJobs.length > 0 && (
+            <div className="space-y-2.5 pt-3 border-t border-[#E8E6E0]">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B6B65]">
+                  Recent Runs
+                </p>
+                <span className="rounded-full bg-[#F0EEE9] px-2 py-0.5 text-[10px] font-semibold text-[#555550]">
+                  {Math.min(aiJobs.length, 5)}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {aiJobs.slice(0, 5).map((j) => {
+                  const isActive = activeAiJob?.id === j.id
+                  const isCluster = j.job_type === 'cluster'
+                  const isDiagram = j.job_type === 'diagram'
+                  const RunIcon = isCluster
+                    ? Layers
+                    : isDiagram
+                      ? Workflow
+                      : FileText
+                  const iconBox = isCluster
+                    ? 'bg-[#E5EFE2] text-[#1F4D3A]'
+                    : isDiagram
+                      ? 'bg-[#E6F0F7] text-[#2E6F95]'
+                      : 'bg-[#F7F0DC] text-[#8A6213]'
+                  const label = isCluster
+                    ? 'Smart Cluster'
+                    : isDiagram
+                      ? 'Diagram'
+                      : 'Summary'
+                  const statusStyle =
+                    j.status === 'completed'
+                      ? 'bg-[#DCE9D9] text-[#1F4D3A]'
+                      : j.status === 'failed' || j.status === 'cancelled'
+                        ? 'bg-[#FCF2EE] text-[#B5563A]'
+                        : 'bg-[#F7F0DC] text-[#8A6213]'
+                  const dotStyle =
+                    j.status === 'completed'
+                      ? 'bg-[#1F4D3A]'
+                      : j.status === 'failed' || j.status === 'cancelled'
+                        ? 'bg-[#B5563A]'
+                        : 'bg-[#B0831F] animate-pulse'
+
+                  return (
+                    <button
+                      key={j.id}
+                      type="button"
+                      onClick={() => setActiveAiJob(j)}
+                      className={`w-full flex items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left cursor-pointer border transition-all ${
+                        isActive
+                          ? 'border-[#1F4D3A] bg-[#F4F8F2] shadow-[0_1px_4px_rgba(31,77,58,0.08)]'
+                          : 'border-[#EAE7E0] bg-white hover:border-[#C8C3B8] hover:bg-[#FAF8F4]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${iconBox}`}
+                        >
+                          <RunIcon className="w-3.5 h-3.5" />
+                        </span>
+                        <div className="min-w-0 leading-tight">
+                          <p className="text-xs font-semibold text-[#222222] truncate">
+                            {label}{' '}
+                            <span className="font-normal text-[#7A7A72]">
+                              #{j.id}
+                            </span>
+                          </p>
+                          <p className="text-[10px] text-[#7A7A72] truncate">
+                            {j.created_at
+                              ? formatRelativeTime(j.created_at)
+                              : 'Just now'}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize shrink-0 ${statusStyle}`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${dotStyle}`}
+                        />
+                        {j.status}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             </div>
           )}
@@ -1000,6 +1106,7 @@ function EditorRightSidebar({
         </div>
       )}
     </aside>
+    </>
   )
 }
 

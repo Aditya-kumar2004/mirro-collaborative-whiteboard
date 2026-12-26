@@ -1,18 +1,44 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
   Bell,
   ChevronDown,
+  FileText,
+  Layers,
   LogOut,
   Menu,
   Search,
   Sparkles,
+  Workflow,
 } from 'lucide-react'
 import api from '../lib/api'
 import { logout, setCredentials } from '../store/authSlice'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
+import Pagination from '../components/common/Pagination'
+import PageTour from '../components/onboarding/PageTour'
+
+const AI_TOUR_STEPS = [
+  {
+    target: 'ai-feature-cards',
+    title: 'Choose an AI Mode',
+    description:
+      'Click Try Now on Smart Clustering, Text-to-Diagram, or Board Summarization to prefill the prompt bar.',
+  },
+  {
+    target: 'ai-prompt-bar',
+    title: 'Prompt, Board & Mode',
+    description:
+      'Describe what you want, pick the target board and mode, and click Generate to run it via the AI Worker.',
+  },
+  {
+    target: 'ai-sessions-list',
+    title: 'Recent AI Sessions',
+    description:
+      'Browse paginated history with clear titles, status pills, and click Open to jump straight to the board preview.',
+  },
+]
 
 function HeroAiIllustration() {
   return (
@@ -91,6 +117,73 @@ function SummaryMini() {
   )
 }
 
+function formatSessionDate(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+function describeSession(s) {
+  const type = s.job_type
+  const res = s.result_meta
+  const prompt = s.input_meta?.prompt
+
+  if (type === 'diagram') {
+    const title =
+      res?.title ||
+      (prompt ? prompt.slice(0, 68) + (prompt.length > 68 ? '…' : '') : 'Diagram')
+    const nodeCount = Array.isArray(res?.nodes) ? res.nodes.length : 0
+    const edgeCount = Array.isArray(res?.edges) ? res.edges.length : 0
+    const detail =
+      s.status === 'completed' && nodeCount > 0
+        ? `${nodeCount} shapes • ${edgeCount} connectors`
+        : s.status === 'failed'
+          ? 'Could not generate diagram — check prompt or API key.'
+          : s.status === 'cancelled'
+            ? 'Cancelled before finishing.'
+            : prompt || `Working… ${s.progress || 0}%`
+    return { title, typeLabel: 'Diagram', detail }
+  }
+
+  if (type === 'cluster') {
+    const clusters = Array.isArray(res?.clusters) ? res.clusters : []
+    const totalNotes = res?.totalNotes || 0
+    const title =
+      s.status === 'completed' && clusters.length > 0
+        ? `Clustered ${totalNotes || 'notes'} into ${clusters.length} group${clusters.length > 1 ? 's' : ''}`
+        : 'Smart Clustering'
+    const detail =
+      s.status === 'completed' && clusters.length > 0
+        ? clusters.map((c) => c.name).join(', ')
+        : s.status === 'failed'
+          ? s.error_message || 'Add at least 2 sticky notes with text.'
+          : s.status === 'cancelled'
+            ? 'Cancelled before finishing.'
+            : `Grouping sticky notes… ${s.progress || 0}%`
+    return { title, typeLabel: 'Smart Cluster', detail }
+  }
+
+  const title = res?.mainTopics?.[0]
+    ? `Summary: ${res.mainTopics[0]}`
+    : 'Board Summary'
+  const detail =
+    s.status === 'completed' && res?.overview
+      ? res.overview
+      : s.status === 'failed'
+        ? 'Could not summarize — try again with a valid API key.'
+        : s.status === 'cancelled'
+          ? 'Cancelled before finishing.'
+          : `Analyzing board… ${s.progress || 0}%`
+  return { title, typeLabel: 'Board Summary', detail }
+}
+
 const examples = [
   'Group these ideas by theme',
   'Create a URL shortener system architecture',
@@ -107,10 +200,19 @@ function AiFacilitatorPage() {
   const [jobType, setJobType] = useState('diagram')
   const [prompt, setPrompt] = useState('')
   const [sessions, setSessions] = useState([])
+  const [page, setPage] = useState(1)
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 5,
+    total: 0,
+    totalPages: 1,
+  })
   const [submitting, setSubmitting] = useState(false)
   const [notice, setNotice] = useState('')
   const [mobileOpen, setMobileOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const promptSectionRef = useRef(null)
+  const promptInputRef = useRef(null)
 
   const showNotice = (msg) => {
     setNotice(msg)
@@ -144,22 +246,26 @@ function AiFacilitatorPage() {
       .catch(() => {})
   }, [navigate, dispatch, user])
 
-  // Load real AI job history for the selected board
+  // Load paginated AI job history for the selected board (5 per page)
   useEffect(() => {
     if (!selectedBoardId) return
     let cancelled = false
     api
-      .get(`/boards/${selectedBoardId}/ai/jobs`)
+      .get(`/boards/${selectedBoardId}/ai/jobs`, {
+        params: { page, limit: 5 },
+      })
       .then((res) => {
-        if (!cancelled) setSessions(res.data.jobs || [])
+        if (cancelled) return
+        setSessions(res.data.jobs || [])
+        if (res.data.pagination) setPagination(res.data.pagination)
       })
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [selectedBoardId])
+  }, [selectedBoardId, page])
 
-  // Poll while any session is pending/processing
+  // Poll while any session on the current page is pending/processing
   useEffect(() => {
     if (!selectedBoardId) return
     const hasActive = sessions.some(
@@ -168,12 +274,17 @@ function AiFacilitatorPage() {
     if (!hasActive) return
     const timer = setInterval(() => {
       api
-        .get(`/boards/${selectedBoardId}/ai/jobs`)
-        .then((res) => setSessions(res.data.jobs || []))
+        .get(`/boards/${selectedBoardId}/ai/jobs`, {
+          params: { page, limit: 5 },
+        })
+        .then((res) => {
+          setSessions(res.data.jobs || [])
+          if (res.data.pagination) setPagination(res.data.pagination)
+        })
         .catch(() => {})
     }, 1500)
     return () => clearInterval(timer)
-  }, [selectedBoardId, sessions])
+  }, [selectedBoardId, page, sessions])
 
   async function handleGenerate(e) {
     e.preventDefault()
@@ -192,7 +303,17 @@ function AiFacilitatorPage() {
           ? { type: 'diagram', prompt: prompt.trim() }
           : { type: jobType }
       const res = await api.post(`/boards/${selectedBoardId}/ai/jobs`, payload)
-      setSessions((prev) => [res.data.job, ...prev])
+      setPage(1)
+      setSessions((prev) => [res.data.job, ...prev].slice(0, 5))
+      setPagination((prev) => {
+        const total = prev.total + 1
+        return {
+          ...prev,
+          page: 1,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / prev.limit)),
+        }
+      })
       showNotice('AI job queued! Open the board to preview and apply.')
     } catch (err) {
       showNotice(err.response?.data?.message || 'Unable to queue AI job.')
@@ -335,8 +456,12 @@ function AiFacilitatorPage() {
           {/* Hero */}
           <div className="flex items-center justify-between gap-6">
             <div className="space-y-2 max-w-xl">
-              <h1 className="font-heading text-3xl sm:text-[34px] font-bold text-[#222222] tracking-tight inline-flex items-center gap-2.5">
-                <Sparkles className="w-7 h-7 text-[#1F4D3A]" />
+              <h1 className="font-heading text-3xl sm:text-[34px] font-bold text-[#222222] tracking-tight inline-flex items-center gap-3">
+                <img
+                  src="/images/mirro-ai-logo.jpg"
+                  alt="Mirro AI Facilitator"
+                  className="w-11 h-11 rounded-xl object-contain mix-blend-multiply shrink-0"
+                />
                 <span>AI Facilitator</span>
               </h1>
               <p className="text-sm sm:text-[15px] text-[#555550] leading-relaxed">
@@ -348,11 +473,18 @@ function AiFacilitatorPage() {
           </div>
 
           {/* 3 Feature Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {cards.map((c) => (
+          <div
+            data-tour="ai-feature-cards"
+            className="grid grid-cols-1 md:grid-cols-3 gap-5"
+          >
+            {cards.map((c) => {
+              const isSelected = jobType === c.id
+              return (
               <div
                 key={c.id}
-                className={`rounded-2xl border p-5 flex flex-col gap-4 ${c.bg}`}
+                className={`rounded-2xl border p-5 flex flex-col gap-4 transition-all ${c.bg} ${
+                  isSelected ? 'ring-2 ring-[#1F4D3A] shadow-sm' : ''
+                }`}
               >
                 <div>{c.mini}</div>
                 <div className="flex-1">
@@ -368,19 +500,35 @@ function AiFacilitatorPage() {
                   onClick={() => {
                     setJobType(c.id)
                     setPrompt(c.sample)
-                    showNotice(`Selected "${c.title}" mode.`)
+                    showNotice(
+                      `${c.title} selected — click Generate below to run it on your board.`
+                    )
+                    promptSectionRef.current?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'center',
+                    })
+                    setTimeout(() => promptInputRef.current?.focus(), 250)
                   }}
-                  className="self-start inline-flex items-center gap-1.5 rounded-full border border-[#1F4D3A] bg-white px-4 py-1.5 text-xs font-semibold text-[#1F4D3A] hover:bg-[#1F4D3A] hover:text-white transition-colors cursor-pointer"
+                  className={`self-start inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-[#1F4D3A] bg-[#1F4D3A] text-white'
+                      : 'border-[#1F4D3A] bg-white text-[#1F4D3A] hover:bg-[#1F4D3A] hover:text-white'
+                  }`}
                 >
                   <span>Try Now</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            ))}
+              )
+            })}
           </div>
 
           {/* Try It Now Prompt Bar */}
-          <section className="space-y-3">
+          <section
+            ref={promptSectionRef}
+            data-tour="ai-prompt-bar"
+            className="space-y-3"
+          >
             <h2 className="font-heading text-lg font-bold text-[#222222]">
               Try It Now
             </h2>
@@ -391,6 +539,7 @@ function AiFacilitatorPage() {
               <div className="flex items-center gap-2.5 flex-1 px-2">
                 <Sparkles className="w-4 h-4 text-[#1F4D3A] shrink-0" />
                 <input
+                  ref={promptInputRef}
                   type="text"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
@@ -402,7 +551,10 @@ function AiFacilitatorPage() {
               {boards.length > 0 && (
                 <select
                   value={selectedBoardId}
-                  onChange={(e) => setSelectedBoardId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedBoardId(e.target.value)
+                    setPage(1)
+                  }}
                   aria-label="Target board"
                   className="rounded-lg border border-[#E2DFD7] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#222222] outline-none focus:border-[#1F4D3A]"
                 >
@@ -449,12 +601,19 @@ function AiFacilitatorPage() {
             </div>
           </section>
 
-          {/* Recent AI Sessions (Real DB History) */}
-          <section className="space-y-3">
+          {/* Recent AI Sessions (Human-Friendly DB History) */}
+          <section data-tour="ai-sessions-list" className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-heading text-lg font-bold text-[#222222]">
-                Recent AI Sessions
-              </h2>
+              <div className="flex items-center gap-2">
+                <h2 className="font-heading text-lg font-bold text-[#222222]">
+                  Recent AI Sessions
+                </h2>
+                {pagination.total > 0 && (
+                  <span className="rounded-full bg-[#ECEAE4] px-2 py-0.5 text-[11px] font-semibold text-[#555550]">
+                    {pagination.total}
+                  </span>
+                )}
+              </div>
               <Link
                 to={selectedBoardId ? `/boards/${selectedBoardId}` : '/boards'}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#1F4D3A] hover:underline"
@@ -474,48 +633,107 @@ function AiFacilitatorPage() {
                 </p>
               </div>
             ) : (
-              <div className="rounded-2xl border border-[#E8E6E0] bg-white divide-y divide-[#F0EEE9]">
-                {sessions.map((s) => (
-                  <div
-                    key={s.id}
-                    className="px-5 py-3.5 flex items-center justify-between gap-4"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#222222] capitalize">
-                        {s.job_type} job #{s.id}
-                      </p>
-                      <p className="text-xs text-[#6B6B65] truncate">
-                        {s.input_meta?.prompt ||
-                          s.error_message ||
-                          `Progress: ${s.progress || 0}%`}
-                      </p>
+              <div className="rounded-2xl border border-[#E8E6E0] bg-white divide-y divide-[#F0EEE9] overflow-hidden">
+                {sessions.map((s) => {
+                  const info = describeSession(s)
+                  const boardTitle =
+                    boards.find((b) => Number(b.id) === Number(s.board_id))
+                      ?.title || `Board #${s.board_id}`
+                  const isCluster = s.job_type === 'cluster'
+                  const isDiagram = s.job_type === 'diagram'
+                  const RunIcon = isCluster
+                    ? Layers
+                    : isDiagram
+                      ? Workflow
+                      : FileText
+                  const iconBox = isCluster
+                    ? 'bg-[#E5EFE2] text-[#1F4D3A]'
+                    : isDiagram
+                      ? 'bg-[#E6F0F7] text-[#2E6F95]'
+                      : 'bg-[#F7F0DC] text-[#8A6213]'
+                  const statusStyle =
+                    s.status === 'completed'
+                      ? 'bg-[#DCE9D9] text-[#1F4D3A]'
+                      : s.status === 'failed' || s.status === 'cancelled'
+                        ? 'bg-[#FCF2EE] text-[#B5563A]'
+                        : 'bg-[#F7F0DC] text-[#8A6213]'
+                  const dotStyle =
+                    s.status === 'completed'
+                      ? 'bg-[#1F4D3A]'
+                      : s.status === 'failed' || s.status === 'cancelled'
+                        ? 'bg-[#B5563A]'
+                        : 'bg-[#B0831F] animate-pulse'
+
+                  return (
+                    <div
+                      key={s.id}
+                      className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF8F4]/70 transition-colors"
+                    >
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <span
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${iconBox}`}
+                        >
+                          <RunIcon className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-[14px] font-semibold text-[#222222] truncate">
+                            {info.title}
+                          </p>
+                          <p className="text-xs text-[#555550] line-clamp-1">
+                            {info.detail}
+                          </p>
+                          <p className="text-[11px] text-[#7A7A72] flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <span className="font-semibold text-[#4F4F49]">
+                              {info.typeLabel}
+                            </span>
+                            <span>•</span>
+                            <span>Board: {boardTitle}</span>
+                            {s.created_at && (
+                              <>
+                                <span>•</span>
+                                <span>{formatSessionDate(s.created_at)}</span>
+                              </>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0 sm:pl-4">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${statusStyle}`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${dotStyle}`}
+                          />
+                          {s.status}
+                        </span>
+                        <Link
+                          to={`/boards/${s.board_id}?aiJob=${s.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#D8D5CE] bg-white px-3 py-1.5 text-xs font-semibold text-[#1F4D3A] hover:border-[#1F4D3A] hover:bg-[#F4F8F2] transition-colors"
+                        >
+                          <span>Open</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </Link>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                          s.status === 'completed'
-                            ? 'bg-[#DCE9D9] text-[#1F4D3A]'
-                            : s.status === 'failed' || s.status === 'cancelled'
-                              ? 'bg-[#FCF2EE] text-[#B5563A]'
-                              : 'bg-[#F7F0DC] text-[#8A6213]'
-                        }`}
-                      >
-                        {s.status}
-                      </span>
-                      <Link
-                        to={`/boards/${s.board_id}`}
-                        className="text-xs font-semibold text-[#1F4D3A] hover:underline"
-                      >
-                        View
-                      </Link>
-                    </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
+
+            {/* Pagination Footer */}
+            <Pagination
+              page={page}
+              totalPages={pagination.totalPages}
+              total={pagination.total}
+              limit={pagination.limit}
+              label="sessions"
+              onPageChange={setPage}
+            />
           </section>
         </main>
       </div>
+
+      <PageTour tutorialId="ai" steps={AI_TOUR_STEPS} />
     </div>
   )
 }
