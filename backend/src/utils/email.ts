@@ -334,3 +334,101 @@ export async function sendAccountWelcomeEmail(to: string, firstName: string) {
 
   await sendEmail(to, subject, html, `Account created welcome email for ${safeName}.`)
 }
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+// 5. Workspace Invitation Email (inspired by clean centered SaaS invite layout)
+export async function sendWorkspaceInvitationEmail(params: {
+  to: string
+  inviterName: string
+  inviterEmail: string
+  workspaceName: string
+  role: string
+  token: string
+}) {
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173'
+  const acceptUrl = `${frontendUrl}/invitations/${encodeURIComponent(params.token)}`
+  const safeInviter = escapeHtml(params.inviterName || 'A teammate')
+  const safeInviterEmail = escapeHtml(params.inviterEmail)
+  const safeWorkspace = escapeHtml(params.workspaceName)
+  const roleLabel =
+    params.role.charAt(0).toUpperCase() + params.role.slice(1).toLowerCase()
+
+  const subject = `${params.inviterName} is waiting for you to accept your Mirro invite`
+
+  const bodyHtml = `
+    <div style="text-align:center; padding:8px 0 6px;">
+      <p style="margin:0 0 18px; font-size:15.5px; line-height:1.6; color:#3F3F3A;">
+        <strong style="color:#222222;">${safeInviter}</strong>
+        <span style="color:#6B6B65;">(${safeInviterEmail})</span>
+        invited you to collaborate in <strong style="color:#222222;">${safeWorkspace}</strong>
+        as <strong style="color:#1F4D3A;">${escapeHtml(roleLabel)}</strong>.
+      </p>
+
+      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:22px auto 12px;">
+        <tr>
+          <td style="border-radius:8px; background-color:#1F4D3A;">
+            <a href="${acceptUrl}" style="display:inline-block; padding:13px 30px; font-size:14.5px; font-weight:600; color:#FAF8F4; text-decoration:none; letter-spacing:0.2px;">
+              Accept invite
+            </a>
+          </td>
+        </tr>
+      </table>
+
+      <p style="margin:10px 0 0; font-size:12px; color:#7A7A72;">
+        This invitation expires in <strong>7 days</strong>.
+      </p>
+    </div>
+
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:28px 0 18px; border-top:1px solid #E8E6E0;">
+      <tr>
+        <td style="padding-top:22px;">
+          <p style="margin:0 0 14px; font-size:15px; font-weight:700; color:#222222;">
+            Why use Mirro?
+          </p>
+
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+            <tr>
+              <td width="30" valign="top" style="padding:4px 0 12px; font-size:15px; color:#1F4D3A;">&#10003;</td>
+              <td style="padding:4px 0 12px; font-size:14px; line-height:1.5; color:#3F3F3A;">
+                Organize all your ideas, sticky notes, and diagrams in one infinite canvas
+              </td>
+            </tr>
+            <tr>
+              <td width="30" valign="top" style="padding:4px 0 12px; font-size:15px; color:#1F4D3A;">&#9675;</td>
+              <td style="padding:4px 0 12px; font-size:14px; line-height:1.5; color:#3F3F3A;">
+                Collaborate live with your team using real-time cursors and shared boards
+              </td>
+            </tr>
+            <tr>
+              <td width="30" valign="top" style="padding:4px 0 4px; font-size:15px; color:#B5563A;">&#10022;</td>
+              <td style="padding:4px 0 4px; font-size:14px; line-height:1.5; color:#3F3F3A;">
+                Let the AI Facilitator cluster ideas, build diagrams, and summarize sessions
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+
+    <p style="margin:18px 0 0; font-size:12px; line-height:1.5; color:#7A7A72; word-break:break-all;">
+      Button not working? Copy and open this link in your browser:<br/>
+      <a href="${acceptUrl}" style="color:#1F4D3A; text-decoration:underline;">${acceptUrl}</a>
+    </p>
+  `
+
+  const html = buildMirroEmailShell({
+    eyebrow: 'Workspace Invitation',
+    heading: `Join ${safeWorkspace}`,
+    preheader: `${params.inviterName} invited you to join ${params.workspaceName} on Mirro as ${roleLabel}.`,
+    bodyHtml,
+  })
+
+  await sendEmail(params.to, subject, html, `Workspace invite to ${params.workspaceName} (${roleLabel})`)
+}

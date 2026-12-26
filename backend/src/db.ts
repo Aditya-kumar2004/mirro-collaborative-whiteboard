@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import { Pool } from 'pg'
 import dotenv from 'dotenv'
 
@@ -86,6 +87,56 @@ export async function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_boards_workspace ON boards (workspace_id);
     CREATE INDEX IF NOT EXISTS idx_boards_updated ON boards (updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_board_stars_user ON board_stars (user_id);
+
+    CREATE TABLE IF NOT EXISTS workspace_invitations (
+      id SERIAL PRIMARY KEY,
+      workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      email VARCHAR(255) NOT NULL,
+      role VARCHAR(20) NOT NULL CHECK (role IN ('owner', 'editor', 'commenter', 'viewer')),
+      token_hash VARCHAR(64) UNIQUE,
+      invited_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'accepted', 'rejected', 'expired')),
+      expires_at TIMESTAMPTZ NOT NULL,
+      responded_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ws_invites_workspace ON workspace_invitations (workspace_id);
+    CREATE INDEX IF NOT EXISTS idx_ws_invites_email ON workspace_invitations (LOWER(email));
   `)
+
+  // Safe idempotent migration: move any legacy plaintext `token` column to SHA-256 `token_hash`
+  await db.query(
+    `ALTER TABLE workspace_invitations ADD COLUMN IF NOT EXISTS token_hash VARCHAR(64)`
+  )
+  await db.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_ws_invites_token_hash_unique ON workspace_invitations (token_hash) WHERE token_hash IS NOT NULL`
+  )
+  const hasLegacyToken = await db.query(
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_name = 'workspace_invitations' AND column_name = 'token'`
+  )
+  if (hasLegacyToken.rowCount && hasLegacyToken.rowCount > 0) {
+    const legacyRows = await db.query(
+      `SELECT id, token FROM workspace_invitations WHERE token_hash IS NULL AND token IS NOT NULL`
+    )
+    for (const row of legacyRows.rows) {
+      const hash = crypto
+        .createHash('sha256')
+        .update(String(row.token))
+        .digest('hex')
+      await db.query(
+        `UPDATE workspace_invitations SET token_hash = $1 WHERE id = $2`,
+        [hash, row.id]
+      )
+    }
+    // Drop legacy plaintext token column so no raw tokens remain at rest
+    await db.query(
+      `ALTER TABLE workspace_invitations DROP COLUMN IF EXISTS token`
+    )
+    console.log('🔐 Migrated workspace_invitations to SHA-256 token_hash.')
+  }
+
   console.log('✅🐘 PostgreSQL connected and tables are ready!')
 }

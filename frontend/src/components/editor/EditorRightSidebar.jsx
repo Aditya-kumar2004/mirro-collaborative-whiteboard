@@ -2,6 +2,7 @@ import { useState } from 'react'
 import {
   FileText,
   Layers,
+  Lock,
   MessageSquare,
   Send,
   Sparkles,
@@ -46,6 +47,8 @@ function EditorRightSidebar({
     boardRole === 'owner' ||
     boardRole === 'editor' ||
     boardRole === 'commenter'
+
+  const canUseAi = boardRole === 'owner' || boardRole === 'editor'
 
   function handleAddComment(e) {
     e.preventDefault()
@@ -116,15 +119,30 @@ function EditorRightSidebar({
                 <button
                   key={id}
                   type="button"
-                  onClick={() =>
+                  disabled={!canUseAi}
+                  onClick={() => {
+                    if (!canUseAi) {
+                      onNotice(
+                        'Only Owners and Editors can execute AI board modifications.'
+                      )
+                      return
+                    }
                     onNotice(
                       `${title} will be powered by the BullMQ + LLM AI Worker in Phase 6.`
                     )
-                  }
-                  className="w-full text-left rounded-xl border border-[#E8E6E0] bg-[#FAF8F4]/70 p-3.5 flex items-start gap-3 hover:border-[#1F4D3A] transition-colors cursor-pointer"
+                  }}
+                  className={`w-full text-left rounded-xl border p-3.5 flex items-start gap-3 transition-colors ${
+                    canUseAi
+                      ? 'border-[#E8E6E0] bg-[#FAF8F4]/70 hover:border-[#1F4D3A] cursor-pointer'
+                      : 'border-[#E8E6E0] bg-[#F5F3EE] opacity-70 cursor-not-allowed'
+                  }`}
                 >
                   <div className="w-9 h-9 rounded-lg bg-[#E5EFE2] text-[#1F4D3A] flex items-center justify-center shrink-0">
-                    <Icon className="w-4 h-4" />
+                    {canUseAi ? (
+                      <Icon className="w-4 h-4" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-[#8B6A5C]" />
+                    )}
                   </div>
                   <div>
                     <p className="text-[13.5px] font-bold text-[#222222]">
@@ -137,6 +155,14 @@ function EditorRightSidebar({
                 </button>
               ))}
             </div>
+
+            {!canUseAi && (
+              <div className="rounded-xl border border-[#B5563A]/25 bg-[#FCF2EE] px-3.5 py-2.5 text-xs text-[#B5563A] leading-snug">
+                Your role (<strong>{boardRole}</strong>) has read-only access to
+                AI board modifications. Only Owners and Editors can run AI
+                tools.
+              </div>
+            )}
           </div>
         )}
 

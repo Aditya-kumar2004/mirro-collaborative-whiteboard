@@ -31,6 +31,7 @@ import {
 } from '../lib/workspaceStyles'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
 import BoardThumbnail from '../components/dashboard/BoardThumbnail'
+import ManageMembersPanel from '../components/workspace/ManageMembersPanel'
 import { CreateBoardModal } from '../components/boards/BoardModals'
 import {
   DeleteWorkspaceModal,
@@ -514,44 +515,13 @@ function WorkspaceDetailsPage() {
 
                 {/* Tab: Members */}
                 {activeTab === 'members' && (
-                  <div className="rounded-2xl border border-[#E8E6E0] bg-white divide-y divide-[#F0EEE9]">
-                    {filteredMembers.map((m) => {
-                      const mInitials = `${m.first_name?.[0] || ''}${m.last_name?.[0] || ''}`.toUpperCase()
-                      return (
-                        <div
-                          key={m.id}
-                          className="p-4 sm:p-5 flex items-center justify-between gap-4"
-                        >
-                          <div className="flex items-center gap-3.5 min-w-0">
-                            <span className="w-10 h-10 rounded-full bg-[#1F4D3A] text-white text-xs font-bold flex items-center justify-center shrink-0">
-                              {mInitials}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-[#222222] truncate">
-                                {m.first_name} {m.last_name}
-                              </p>
-                              <p className="text-xs text-[#6B6B65] truncate">
-                                {m.email}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <span className="hidden sm:inline text-xs text-[#6B6B65]">
-                              Joined {formatDate(m.joined_at)}
-                            </span>
-                            <span
-                              className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
-                                roleBadgeStyles[m.role] ||
-                                roleBadgeStyles.viewer
-                              }`}
-                            >
-                              {m.role}
-                            </span>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
+                  <ManageMembersPanel
+                    workspace={workspace}
+                    members={filteredMembers}
+                    currentUserId={user?.id}
+                    onChanged={fetchDetails}
+                    onNotice={showNotice}
+                  />
                 )}
 
                 {/* Tab: Settings */}

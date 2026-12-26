@@ -9,6 +9,7 @@ import DashboardPage from './pages/DashboardPage'
 import WorkspaceDetailsPage from './pages/WorkspaceDetailsPage'
 import BoardsPage from './pages/BoardsPage'
 import BoardEditorPage from './pages/BoardEditorPage'
+import InviteAcceptPage from './pages/InviteAcceptPage'
 
 function App() {
   return (
@@ -22,6 +23,7 @@ function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/boards" element={<BoardsPage />} />
         <Route path="/boards/:boardId" element={<BoardEditorPage />} />
+        <Route path="/invitations/:token" element={<InviteAcceptPage />} />
         <Route
           path="/workspaces/:workspaceId"
           element={<WorkspaceDetailsPage />}

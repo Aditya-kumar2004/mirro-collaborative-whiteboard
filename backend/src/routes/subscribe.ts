@@ -57,17 +57,4 @@ router.post('/', async (req: Request, res: Response) => {
   }
 })
 
-// GET /api/subscribe — quick check to see saved count (useful while testing)
-router.get('/', async (_req: Request, res: Response) => {
-  try {
-    const result = await db.query(
-      'SELECT COUNT(*)::int AS total FROM subscribers'
-    )
-    res.json({ total: result.rows[0].total })
-  } catch (err) {
-    console.error('Fetch subscribers error:', err)
-    res.status(500).json({ message: 'Unable to fetch subscriber count.' })
-  }
-})
-
 export default router

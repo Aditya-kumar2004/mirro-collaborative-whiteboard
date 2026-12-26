@@ -6,6 +6,10 @@ import subscribeRouter from './routes/subscribe'
 import authRouter from './routes/auth'
 import workspacesRouter from './routes/workspaces'
 import boardsRouter from './routes/boards'
+import {
+  invitationsRouter,
+  workspaceMembersRouter,
+} from './routes/members'
 
 dotenv.config()
 
@@ -30,6 +34,8 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/subscribe', subscribeRouter)
 app.use('/api/auth', authRouter)
 app.use('/api/workspaces', workspacesRouter)
+app.use('/api/workspaces', workspaceMembersRouter)
+app.use('/api/invitations', invitationsRouter)
 app.use('/api/boards', boardsRouter)
 
 async function startServer() {

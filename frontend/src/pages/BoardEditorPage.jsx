@@ -2,23 +2,31 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
+  ArrowShapeArrowheadEndStyle,
+  ArrowShapeArrowheadStartStyle,
+  ArrowShapeKindStyle,
   DefaultColorStyle,
   DefaultDashStyle,
   DefaultFillStyle,
+  DefaultFontStyle,
+  DefaultHorizontalAlignStyle,
   DefaultSizeStyle,
+  DefaultTextAlignStyle,
   GeoShapeGeoStyle,
   Tldraw,
   createShapeId,
 } from 'tldraw'
 import 'tldraw/tldraw.css'
-import { ArrowLeft, AlertCircle } from 'lucide-react'
+import { ArrowLeft, AlertCircle, Unlock } from 'lucide-react'
 import api from '../lib/api'
+import { createYjsTldrawSession } from '../lib/yjsTldrawAdapter'
 import { logout, setCredentials } from '../store/authSlice'
 import EditorTopBar from '../components/editor/EditorTopBar'
 import EditorLeftToolbar from '../components/editor/EditorLeftToolbar'
 import EditorBottomToolbar from '../components/editor/EditorBottomToolbar'
 import EditorRightSidebar from '../components/editor/EditorRightSidebar'
 import EditorStyleBar from '../components/editor/EditorStyleBar'
+import LiveCursors from '../components/editor/LiveCursors'
 import { ShareBoardModal } from '../components/boards/BoardModals'
 
 function BoardEditorPage() {
@@ -27,6 +35,8 @@ function BoardEditorPage() {
   const dispatch = useDispatch()
   const user = useSelector((state) => state.auth.user)
   const editorRef = useRef(null)
+  const yjsSessionRef = useRef(null)
+  const clipboardRef = useRef(null)
 
   const [board, setBoard] = useState(null)
   const [members, setMembers] = useState([])
@@ -41,11 +51,25 @@ function BoardEditorPage() {
   const [activeFill, setActiveFill] = useState('semi')
   const [activeDash, setActiveDash] = useState('solid')
   const [activeSize, setActiveSize] = useState('m')
+  const [activeFont, setActiveFont] = useState('sans')
+  const [activeAlign, setActiveAlign] = useState('middle')
+  const [activeArrowKind, setActiveArrowKind] = useState('arc')
+  const [activeArrowStart, setActiveArrowStart] = useState('none')
+  const [activeArrowEnd, setActiveArrowEnd] = useState('arrow')
   const [activeOpacity, setActiveOpacity] = useState(1)
   const [selectedCount, setSelectedCount] = useState(0)
+  const [selectionType, setSelectionType] = useState(null)
+  const [hasGroupSelected, setHasGroupSelected] = useState(false)
+  const [isLockedSelected, setIsLockedSelected] = useState(false)
+  const [hasUnlockedSelected, setHasUnlockedSelected] = useState(false)
+  const [lockedCount, setLockedCount] = useState(0)
+  const [frameName, setFrameName] = useState('')
   const [zoomPercent, setZoomPercent] = useState(100)
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+  const [connectionStatus, setConnectionStatus] = useState('connecting')
+  const [remotePeers, setRemotePeers] = useState([])
+  const [editorInstance, setEditorInstance] = useState(null)
 
   const showNotice = useCallback((msg) => {
     setNotice(msg)
@@ -116,10 +140,38 @@ function BoardEditorPage() {
     editor.updateInstanceState({ isReadonly: readOnly })
   }, [board, readOnly])
 
+  // Start Yjs real-time collaboration session once editor and board are ready
+  useEffect(() => {
+    const token = localStorage.getItem('mirro_token')
+    if (!editorInstance || !board || !token) return
+
+    const session = createYjsTldrawSession({
+      editor: editorInstance,
+      boardId: board.id,
+      token,
+      user,
+      role: board.my_role,
+      readOnly,
+      onStatusChange: (status) => setConnectionStatus(status),
+      onPeersChange: (peers) => setRemotePeers(peers),
+      onHistoryChange: ({ canUndo: u, canRedo: r }) => {
+        setCanUndo(u)
+        setCanRedo(r)
+      },
+    })
+    yjsSessionRef.current = session
+
+    return () => {
+      session.destroy()
+      yjsSessionRef.current = null
+    }
+  }, [editorInstance, board, user, readOnly])
+
   const handleMount = useCallback(
     (editor) => {
       editorRef.current = editor
       editor.updateInstanceState({ isReadonly: readOnly })
+      setEditorInstance(editor)
 
       const syncEditorState = () => {
         const toolId = editor.getCurrentToolId()
@@ -137,18 +189,63 @@ function BoardEditorPage() {
         }
 
         setZoomPercent(Math.round(editor.getZoomLevel() * 100))
-        setCanUndo(editor.getCanUndo())
-        setCanRedo(editor.getCanRedo())
-        setSelectedCount(editor.getSelectedShapeIds().length)
+        if (!yjsSessionRef.current) {
+          setCanUndo(editor.getCanUndo())
+          setCanRedo(editor.getCanRedo())
+        }
+        const selectedShapes = editor.getSelectedShapes()
+        setSelectedCount(selectedShapes.length)
+        setHasGroupSelected(selectedShapes.some((s) => s.type === 'group'))
+        setIsLockedSelected(
+          selectedShapes.length > 0 && selectedShapes.every((s) => s.isLocked)
+        )
+        setHasUnlockedSelected(selectedShapes.some((s) => !s.isLocked))
+        setLockedCount(
+          editor.getCurrentPageShapes().filter((s) => s.isLocked).length
+        )
+
+        if (selectedShapes.length === 0) {
+          setSelectionType(null)
+          setFrameName('')
+        } else if (selectedShapes.length === 1) {
+          const single = selectedShapes[0]
+          setSelectionType(single.type)
+          if (single.type === 'frame') {
+            setFrameName(single.props?.name || 'Frame')
+          } else {
+            setFrameName('')
+          }
+        } else {
+          setSelectionType('multi')
+          setFrameName('')
+        }
 
         const sharedColor = editor.getStyleForNextShape(DefaultColorStyle)
         const sharedFill = editor.getStyleForNextShape(DefaultFillStyle)
         const sharedDash = editor.getStyleForNextShape(DefaultDashStyle)
         const sharedSize = editor.getStyleForNextShape(DefaultSizeStyle)
+        const sharedFont = editor.getStyleForNextShape(DefaultFontStyle)
+        const sharedHAlign = editor.getStyleForNextShape(
+          DefaultHorizontalAlignStyle
+        )
+        const sharedTAlign = editor.getStyleForNextShape(DefaultTextAlignStyle)
+        const sharedArrowKind = editor.getStyleForNextShape(ArrowShapeKindStyle)
+        const sharedArrowStart = editor.getStyleForNextShape(
+          ArrowShapeArrowheadStartStyle
+        )
+        const sharedArrowEnd = editor.getStyleForNextShape(
+          ArrowShapeArrowheadEndStyle
+        )
         if (sharedColor) setActiveColor(sharedColor)
         if (sharedFill) setActiveFill(sharedFill)
         if (sharedDash) setActiveDash(sharedDash)
         if (sharedSize) setActiveSize(sharedSize)
+        if (sharedFont) setActiveFont(sharedFont)
+        if (sharedTAlign) setActiveAlign(sharedTAlign)
+        else if (sharedHAlign) setActiveAlign(sharedHAlign)
+        if (sharedArrowKind) setActiveArrowKind(sharedArrowKind)
+        if (sharedArrowStart) setActiveArrowStart(sharedArrowStart)
+        if (sharedArrowEnd) setActiveArrowEnd(sharedArrowEnd)
       }
 
       syncEditorState()
@@ -299,14 +396,336 @@ function BoardEditorPage() {
     setActiveOpacity(val)
   }
 
-  function handleDeleteSelected() {
+  function handleChangeFont(fontId) {
     const editor = editorRef.current
     if (!editor || readOnly) return
-    const ids = editor.getSelectedShapeIds()
-    if (ids.length > 0) {
-      editor.deleteShapes(ids)
+    editor.setStyleForNextShapes(DefaultFontStyle, fontId)
+    if (editor.getSelectedShapeIds().length > 0) {
+      editor.setStyleForSelectedShapes(DefaultFontStyle, fontId)
     }
+    setActiveFont(fontId)
   }
+
+  function handleChangeAlign(alignId) {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const selected = editor.getSelectedShapes()
+    if (selected.some((s) => s.type === 'text')) {
+      editor.setStyleForSelectedShapes(DefaultTextAlignStyle, alignId)
+    }
+    if (selected.some((s) => s.type === 'note' || s.type === 'geo')) {
+      editor.setStyleForSelectedShapes(DefaultHorizontalAlignStyle, alignId)
+    }
+    editor.setStyleForNextShapes(DefaultTextAlignStyle, alignId)
+    editor.setStyleForNextShapes(DefaultHorizontalAlignStyle, alignId)
+    setActiveAlign(alignId)
+  }
+
+  function handleChangeArrowKind(kindId) {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    editor.setStyleForNextShapes(ArrowShapeKindStyle, kindId)
+    if (editor.getSelectedShapeIds().length > 0) {
+      editor.setStyleForSelectedShapes(ArrowShapeKindStyle, kindId)
+    }
+    setActiveArrowKind(kindId)
+  }
+
+  function handleChangeArrowStart(headId) {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    editor.setStyleForNextShapes(ArrowShapeArrowheadStartStyle, headId)
+    if (editor.getSelectedShapeIds().length > 0) {
+      editor.setStyleForSelectedShapes(ArrowShapeArrowheadStartStyle, headId)
+    }
+    setActiveArrowStart(headId)
+  }
+
+  function handleChangeArrowEnd(headId) {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    editor.setStyleForNextShapes(ArrowShapeArrowheadEndStyle, headId)
+    if (editor.getSelectedShapeIds().length > 0) {
+      editor.setStyleForSelectedShapes(ArrowShapeArrowheadEndStyle, headId)
+    }
+    setActiveArrowEnd(headId)
+  }
+
+  function handleRenameFrame(nextName) {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const frame = editor.getSelectedShapes().find((s) => s.type === 'frame')
+    if (!frame) return
+    editor.updateShape({
+      id: frame.id,
+      type: 'frame',
+      props: { name: nextName },
+    })
+    setFrameName(nextName)
+  }
+
+  const handleDuplicateSelected = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const unlockedIds = editor
+      .getSelectedShapes()
+      .filter((s) => !s.isLocked)
+      .map((s) => s.id)
+    if (unlockedIds.length > 0) {
+      editor.duplicateShapes(unlockedIds)
+    } else if (editor.getSelectedShapeIds().length > 0) {
+      showNotice('Unlock objects before duplicating.')
+    }
+  }, [readOnly, showNotice])
+
+  const handleGroupSelected = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const unlockedIds = editor
+      .getSelectedShapes()
+      .filter((s) => !s.isLocked)
+      .map((s) => s.id)
+    if (unlockedIds.length > 1) {
+      editor.groupShapes(unlockedIds)
+    }
+  }, [readOnly])
+
+  const handleUngroupSelected = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const ids = editor
+      .getSelectedShapes()
+      .filter((s) => !s.isLocked)
+      .map((s) => s.id)
+    if (ids.length > 0) {
+      editor.ungroupShapes(ids)
+    }
+  }, [readOnly])
+
+  const handleDeleteSelected = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const unlockedIds = editor
+      .getSelectedShapes()
+      .filter((s) => !s.isLocked)
+      .map((s) => s.id)
+    if (unlockedIds.length > 0) {
+      editor.deleteShapes(unlockedIds)
+    } else if (editor.getSelectedShapeIds().length > 0) {
+      showNotice('Unlock objects before deleting.')
+    }
+  }, [readOnly, showNotice])
+
+  const handleToggleLockSelected = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const selected = editor.getSelectedShapes()
+    if (selected.length === 0) return
+    const allLocked = selected.every((s) => s.isLocked)
+    editor.toggleLock(selected.map((s) => s.id))
+    showNotice(allLocked ? 'Selection unlocked.' : 'Selection locked.')
+  }, [readOnly, showNotice])
+
+  const handleUnlockAll = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    const lockedIds = editor
+      .getCurrentPageShapes()
+      .filter((s) => s.isLocked)
+      .map((s) => s.id)
+    if (lockedIds.length === 0) return
+    editor.toggleLock(lockedIds)
+    editor.select(...lockedIds)
+    showNotice(`Unlocked ${lockedIds.length} object(s).`)
+  }, [readOnly, showNotice])
+
+  const handleArrangeSelected = useCallback(
+    (action) => {
+      const editor = editorRef.current
+      if (!editor || readOnly) return
+      const ids = editor
+        .getSelectedShapes()
+        .filter((s) => !s.isLocked)
+        .map((s) => s.id)
+      if (ids.length === 0) return
+      if (action === 'front') editor.bringToFront(ids)
+      else if (action === 'forward') editor.bringForward(ids)
+      else if (action === 'backward') editor.sendBackward(ids)
+      else if (action === 'back') editor.sendToBack(ids)
+    },
+    [readOnly]
+  )
+
+  const handleAlignSelected = useCallback(
+    (operation) => {
+      const editor = editorRef.current
+      if (!editor || readOnly) return
+      const ids = editor
+        .getSelectedShapes()
+        .filter((s) => !s.isLocked)
+        .map((s) => s.id)
+      if (ids.length < 2) return
+      editor.alignShapes(ids, operation)
+    },
+    [readOnly]
+  )
+
+  const handleDistributeSelected = useCallback(
+    (operation) => {
+      const editor = editorRef.current
+      if (!editor || readOnly) return
+      const ids = editor
+        .getSelectedShapes()
+        .filter((s) => !s.isLocked)
+        .map((s) => s.id)
+      if (ids.length < 3) return
+      editor.distributeShapes(ids, operation)
+    },
+    [readOnly]
+  )
+
+  const handleCopySelected = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor) return false
+    const ids = editor.getSelectedShapeIds()
+    if (ids.length === 0) return false
+    const content = editor.getContentFromCurrentPage(ids)
+    if (!content) return false
+    clipboardRef.current = content
+    return true
+  }, [])
+
+  const handleCutSelected = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly) return
+    if (handleCopySelected()) {
+      handleDeleteSelected()
+    }
+  }, [readOnly, handleCopySelected, handleDeleteSelected])
+
+  const handlePasteClipboard = useCallback(() => {
+    const editor = editorRef.current
+    if (!editor || readOnly || !clipboardRef.current) return
+    const bounds = editor.getViewportPageBounds()
+    const offset = 28
+    editor.putContentOntoCurrentPage(clipboardRef.current, {
+      preserveIds: false,
+      select: true,
+      point: { x: bounds.center.x + offset, y: bounds.center.y + offset },
+    })
+  }, [readOnly])
+
+  // Keyboard shortcuts (Ctrl/Cmd + A/C/X/V/D/Z/Shift+Z/G/Shift+G, Delete, Escape)
+  useEffect(() => {
+    if (!board) return
+
+    const onKeyDown = (e) => {
+      const editor = editorRef.current
+      if (!editor) return
+
+      const target = e.target
+      const tag = target?.tagName?.toLowerCase()
+      const isTyping =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable ||
+        editor.getEditingShapeId() !== null
+
+      if (isTyping) return
+
+      const mod = e.ctrlKey || e.metaKey
+      const key = e.key.toLowerCase()
+
+      if (key === 'escape') {
+        editor.selectNone()
+        return
+      }
+
+      if (mod && key === 'a') {
+        e.preventDefault()
+        editor.selectAll()
+        return
+      }
+
+      if (mod && key === 'c') {
+        if (handleCopySelected()) {
+          e.preventDefault()
+          showNotice('Copied to clipboard.')
+        }
+        return
+      }
+
+      if (readOnly) return
+
+      if (mod && key === 'x') {
+        e.preventDefault()
+        handleCutSelected()
+        return
+      }
+
+      if (mod && key === 'v') {
+        if (clipboardRef.current) {
+          e.preventDefault()
+          handlePasteClipboard()
+        }
+        return
+      }
+
+      if (mod && key === 'd') {
+        e.preventDefault()
+        handleDuplicateSelected()
+        return
+      }
+
+      if (mod && key === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        if (yjsSessionRef.current) yjsSessionRef.current.undo()
+        else editor.undo()
+        return
+      }
+
+      if ((mod && key === 'z' && e.shiftKey) || (mod && key === 'y')) {
+        e.preventDefault()
+        if (yjsSessionRef.current) yjsSessionRef.current.redo()
+        else editor.redo()
+        return
+      }
+
+      if (mod && key === 'g' && !e.shiftKey) {
+        e.preventDefault()
+        handleGroupSelected()
+        return
+      }
+
+      if (mod && key === 'g' && e.shiftKey) {
+        e.preventDefault()
+        handleUngroupSelected()
+        return
+      }
+
+      if (key === 'delete' || key === 'backspace') {
+        if (editor.getSelectedShapeIds().length > 0) {
+          e.preventDefault()
+          handleDeleteSelected()
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    board,
+    readOnly,
+    handleCopySelected,
+    handleCutSelected,
+    handlePasteClipboard,
+    handleDuplicateSelected,
+    handleDeleteSelected,
+    handleGroupSelected,
+    handleUngroupSelected,
+    showNotice,
+  ])
 
   function handleQuickAddSticky(colorId) {
     const editor = editorRef.current
@@ -454,23 +873,6 @@ function BoardEditorPage() {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-[#FAF8F4] flex flex-col">
-      <EditorTopBar
-        board={board}
-        members={members}
-        user={user}
-        savingLabel={readOnly ? 'Read-only' : 'Saved locally'}
-        rightTab={rightTab}
-        sidebarOpen={sidebarOpen}
-        onSelectRightTab={handleSelectRightTab}
-        onToggleSidebar={() => setSidebarOpen((o) => !o)}
-        onRename={handleRename}
-        onToggleStar={handleToggleStar}
-        onOpenShare={() => setShareOpen(true)}
-        onExportNote={() =>
-          showNotice('PNG, SVG, and PDF export will be added in Phase 6.')
-        }
-      />
-
       {/* Toast Notification */}
       {notice && (
         <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 rounded-full border border-[#1F4D3A]/25 bg-[#1F4D3A] px-4 py-1.5 text-xs font-semibold text-[#FAF8F4] shadow-md">
@@ -481,12 +883,67 @@ function BoardEditorPage() {
       {/* Main Editor Body */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Infinite tldraw Canvas Container */}
-        <div className="mirro-editor relative flex-1 min-w-0 h-full">
+        <div
+          className="mirro-editor relative flex-1 min-w-0 h-full"
+          data-tool={activeTool}
+          onPointerMove={(e) => {
+            const editor = editorRef.current
+            const session = yjsSessionRef.current
+            if (!editor || !session) return
+            const pagePoint = editor.screenToPage({ x: e.clientX, y: e.clientY })
+            session.updateCursor(pagePoint)
+          }}
+          onPointerLeave={() => {
+            yjsSessionRef.current?.updateCursor(null)
+          }}
+        >
+          <EditorTopBar
+            board={board}
+            members={members}
+            remotePeers={remotePeers}
+            connectionStatus={connectionStatus}
+            user={user}
+            savingLabel={readOnly ? 'Read-only' : 'Live sync'}
+            rightTab={rightTab}
+            sidebarOpen={sidebarOpen}
+            onSelectRightTab={handleSelectRightTab}
+            onToggleSidebar={() => setSidebarOpen((o) => !o)}
+            onRename={handleRename}
+            onToggleStar={handleToggleStar}
+            onOpenShare={() => setShareOpen(true)}
+            onExportNote={() =>
+              showNotice('PNG, SVG, and PDF export will be added in Phase 6.')
+            }
+          />
+
+          {/* Reconnecting banner when realtime socket is interrupted */}
+          {connectionStatus === 'disconnected' && (
+            <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 rounded-full border border-[#B5563A]/30 bg-[#FCF2EE] px-4 py-1 text-xs font-semibold text-[#B5563A] shadow-sm">
+              <span className="w-2 h-2 rounded-full bg-[#B5563A] animate-pulse" />
+              <span>Connection lost — reconnecting to realtime server…</span>
+            </div>
+          )}
+
           <Tldraw
             hideUi
             persistenceKey={`mirro-board-${board.id}`}
             onMount={handleMount}
           />
+
+          <LiveCursors peers={remotePeers} editor={editorInstance} />
+
+          {/* Floating Unlock All pill whenever locked objects exist on the page */}
+          {!readOnly && lockedCount > 0 && (
+            <button
+              type="button"
+              onClick={handleUnlockAll}
+              title="Unlock all locked objects on this board"
+              className="absolute bottom-4 left-20 z-20 inline-flex items-center gap-1.5 rounded-full border border-[#B5563A]/35 bg-white/95 px-3.5 py-2 text-xs font-semibold text-[#B5563A] shadow-[0_6px_18px_rgba(34,34,34,0.1)] hover:bg-[#FCF2EE] cursor-pointer"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>Unlock All ({lockedCount})</span>
+            </button>
+          )}
 
           <EditorLeftToolbar
             activeTool={activeTool}
@@ -511,22 +968,46 @@ function BoardEditorPage() {
                 'highlight',
               ].includes(activeTool)) && (
               <EditorStyleBar
+                selectionType={selectionType}
+                selectedCount={selectedCount}
+                hasGroupSelected={hasGroupSelected}
+                isLockedSelected={isLockedSelected}
+                hasUnlockedSelected={hasUnlockedSelected}
+                frameName={frameName}
+                activeTool={activeTool}
                 activeColor={activeColor}
                 activeFill={activeFill}
                 activeDash={activeDash}
                 activeSize={activeSize}
+                activeFont={activeFont}
+                activeAlign={activeAlign}
+                activeArrowKind={activeArrowKind}
+                activeArrowStart={activeArrowStart}
+                activeArrowEnd={activeArrowEnd}
                 activeOpacity={activeOpacity}
                 showFill={
                   activeTool === 'rect' ||
                   activeTool === 'ellipse' ||
                   selectedCount > 0
                 }
-                selectedCount={selectedCount}
                 onChangeColor={handleChangeColor}
                 onChangeFill={handleChangeFill}
                 onChangeDash={handleChangeDash}
                 onChangeSize={handleChangeSize}
+                onChangeFont={handleChangeFont}
+                onChangeAlign={handleChangeAlign}
+                onChangeArrowKind={handleChangeArrowKind}
+                onChangeArrowStart={handleChangeArrowStart}
+                onChangeArrowEnd={handleChangeArrowEnd}
                 onChangeOpacity={handleChangeOpacity}
+                onRenameFrame={handleRenameFrame}
+                onArrange={handleArrangeSelected}
+                onAlignShapes={handleAlignSelected}
+                onDistributeShapes={handleDistributeSelected}
+                onToggleLock={handleToggleLockSelected}
+                onDuplicate={handleDuplicateSelected}
+                onGroup={handleGroupSelected}
+                onUngroup={handleUngroupSelected}
                 onDeleteSelected={handleDeleteSelected}
               />
             )}
@@ -537,8 +1018,14 @@ function BoardEditorPage() {
             canRedo={canRedo}
             activeTool={activeTool}
             readOnly={readOnly}
-            onUndo={() => editorRef.current?.undo()}
-            onRedo={() => editorRef.current?.redo()}
+            onUndo={() => {
+              if (yjsSessionRef.current) yjsSessionRef.current.undo()
+              else editorRef.current?.undo()
+            }}
+            onRedo={() => {
+              if (yjsSessionRef.current) yjsSessionRef.current.redo()
+              else editorRef.current?.redo()
+            }}
             onZoomIn={() => {
               const ed = editorRef.current
               if (!ed) return
