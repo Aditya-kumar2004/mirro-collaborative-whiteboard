@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react'
-import { useSelector } from 'react-redux'
+import { useDispatch, useSelector } from 'react-redux'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AlertCircle, CheckCircle2, Mail, XCircle } from 'lucide-react'
 import api from '../lib/api'
+import { logout } from '../store/authSlice'
 import { formatDate, roleBadgeStyles } from '../lib/workspaceStyles'
+
+const PENDING_INVITE_KEY = 'mirro_pending_invite'
 
 function InviteAcceptPage() {
   const { token } = useParams()
   const navigate = useNavigate()
+  const dispatch = useDispatch()
   const user = useSelector((state) => state.auth.user)
 
   const hasToken = Boolean(localStorage.getItem('mirro_token'))
@@ -43,11 +47,28 @@ function InviteAcceptPage() {
     }
   }, [token, hasToken])
 
+  function saveInviteAndGo(path, signOutFirst = false) {
+    try {
+      sessionStorage.setItem(PENDING_INVITE_KEY, token)
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (signOutFirst) {
+      dispatch(logout())
+    }
+    navigate(path)
+  }
+
   async function handleAccept() {
     setBusy(true)
     setError('')
     try {
       const res = await api.post(`/invitations/${token}/accept`)
+      try {
+        sessionStorage.removeItem(PENDING_INVITE_KEY)
+      } catch {
+        // Ignore
+      }
       setDoneMsg('Invitation accepted! Opening workspace…')
       setTimeout(() => {
         navigate(`/workspaces/${res.data.workspace_id}`)
@@ -99,18 +120,20 @@ function InviteAcceptPage() {
               address to join this workspace.
             </p>
             <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
-              <Link
-                to="/login"
-                className="rounded-lg bg-[#1F4D3A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#16382A]"
+              <button
+                type="button"
+                onClick={() => saveInviteAndGo('/login')}
+                className="rounded-lg bg-[#1F4D3A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#16382A] cursor-pointer"
               >
                 Log In
-              </Link>
-              <Link
-                to="/register"
-                className="rounded-lg border border-[#D8D5CE] px-5 py-2.5 text-sm font-semibold text-[#222222] hover:bg-[#FAF8F4]"
+              </button>
+              <button
+                type="button"
+                onClick={() => saveInviteAndGo('/register')}
+                className="rounded-lg border border-[#D8D5CE] px-5 py-2.5 text-sm font-semibold text-[#222222] hover:bg-[#FAF8F4] cursor-pointer"
               >
                 Create Account
-              </Link>
+              </button>
             </div>
           </div>
         ) : loading ? (
@@ -170,9 +193,29 @@ function InviteAcceptPage() {
               </div>
 
               {error && (
-                <p className="rounded-lg border border-[#B5563A]/30 bg-[#FCF2EE] px-3 py-2 text-xs text-[#B5563A]">
-                  {error}
-                </p>
+                <div className="space-y-2.5">
+                  <p className="rounded-lg border border-[#B5563A]/30 bg-[#FCF2EE] px-3 py-2 text-xs text-[#B5563A]">
+                    {error}
+                  </p>
+                  {error.toLowerCase().includes('different email') && (
+                    <div className="flex flex-wrap gap-2 justify-center">
+                      <button
+                        type="button"
+                        onClick={() => saveInviteAndGo('/register', true)}
+                        className="rounded-lg bg-[#1F4D3A] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#16382A] cursor-pointer"
+                      >
+                        Create account for {invitation.email}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveInviteAndGo('/login', true)}
+                        className="rounded-lg border border-[#D8D5CE] px-4 py-1.5 text-xs font-semibold text-[#222222] hover:bg-[#FAF8F4] cursor-pointer"
+                      >
+                        Switch account
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
 
               {invitation.status === 'pending' ? (

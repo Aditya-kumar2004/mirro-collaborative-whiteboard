@@ -31,7 +31,9 @@ import {
 } from '../lib/workspaceStyles'
 import DashboardSidebar from '../components/dashboard/DashboardSidebar'
 import BoardThumbnail from '../components/dashboard/BoardThumbnail'
-import ManageMembersPanel from '../components/workspace/ManageMembersPanel'
+import ManageMembersPanel, {
+  InviteMemberModal,
+} from '../components/workspace/ManageMembersPanel'
 import { CreateBoardModal } from '../components/boards/BoardModals'
 import {
   DeleteWorkspaceModal,
@@ -248,7 +250,7 @@ function WorkspaceDetailsPage() {
                     type="button"
                     onClick={() => {
                       setProfileOpen(false)
-                      handleSidebarSelect('settings')
+                      navigate('/settings')
                     }}
                     className="w-full text-left px-4 py-2 text-sm text-[#222222] hover:bg-[#FAF8F4] cursor-pointer"
                   >
@@ -339,11 +341,7 @@ function WorkspaceDetailsPage() {
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() =>
-                        showNotice(
-                          'Member invitation API will be connected in the RBAC module.'
-                        )
-                      }
+                      onClick={() => setModal('invite')}
                       className="inline-flex items-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#222222] hover:border-[#1F4D3A] hover:text-[#1F4D3A] cursor-pointer"
                     >
                       <UserPlus className="w-4 h-4" />
@@ -695,11 +693,7 @@ function WorkspaceDetailsPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      showNotice(
-                        'Member invitation API will be connected in the RBAC module.'
-                      )
-                    }
+                    onClick={() => setModal('invite')}
                     className="w-full inline-flex items-center gap-2.5 rounded-lg border border-[#E2DFD7] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-semibold text-[#222222] hover:border-[#1F4D3A] hover:text-[#1F4D3A] cursor-pointer"
                   >
                     <UserPlus className="w-4 h-4 text-[#1F4D3A]" />
@@ -733,6 +727,18 @@ function WorkspaceDetailsPage() {
           workspace={workspace}
           onClose={() => setModal(null)}
           onSave={handleSave}
+        />
+      )}
+      {modal === 'invite' && workspace && (
+        <InviteMemberModal
+          workspaceId={workspace.id}
+          onClose={() => setModal(null)}
+          onInvited={async () => {
+            setModal(null)
+            await fetchDetails()
+            setActiveTab('members')
+            showNotice('Invitation sent successfully.')
+          }}
         />
       )}
       {modal === 'delete' && workspace && (

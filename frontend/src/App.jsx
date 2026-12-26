@@ -10,6 +10,13 @@ import WorkspaceDetailsPage from './pages/WorkspaceDetailsPage'
 import BoardsPage from './pages/BoardsPage'
 import BoardEditorPage from './pages/BoardEditorPage'
 import InviteAcceptPage from './pages/InviteAcceptPage'
+import SharedWithMePage from './pages/SharedWithMePage'
+import NotificationsPage from './pages/NotificationsPage'
+import AiFacilitatorPage from './pages/AiFacilitatorPage'
+import TemplatesPage from './pages/TemplatesPage'
+import HelpSupportPage from './pages/HelpSupportPage'
+import StarredPage from './pages/StarredPage'
+import SettingsPage from './pages/SettingsPage'
 
 function App() {
   return (
@@ -21,6 +28,13 @@ function App() {
         <Route path="/verify-otp" element={<VerifyOtpPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/shared" element={<SharedWithMePage />} />
+        <Route path="/starred" element={<StarredPage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/templates" element={<TemplatesPage />} />
+        <Route path="/ai" element={<AiFacilitatorPage />} />
+        <Route path="/help" element={<HelpSupportPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         <Route path="/boards" element={<BoardsPage />} />
         <Route path="/boards/:boardId" element={<BoardEditorPage />} />
         <Route path="/invitations/:token" element={<InviteAcceptPage />} />

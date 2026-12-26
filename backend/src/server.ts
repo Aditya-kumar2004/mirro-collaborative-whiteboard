@@ -6,6 +6,10 @@ import subscribeRouter from './routes/subscribe'
 import authRouter from './routes/auth'
 import workspacesRouter from './routes/workspaces'
 import boardsRouter from './routes/boards'
+import versionsRouter from './routes/versions'
+import notificationsRouter from './routes/notifications'
+import commentsRouter from './routes/comments'
+import aiRouter from './routes/ai'
 import {
   invitationsRouter,
   workspaceMembersRouter,
@@ -37,6 +41,10 @@ app.use('/api/workspaces', workspacesRouter)
 app.use('/api/workspaces', workspaceMembersRouter)
 app.use('/api/invitations', invitationsRouter)
 app.use('/api/boards', boardsRouter)
+app.use('/api/boards', versionsRouter)
+app.use('/api/boards', commentsRouter)
+app.use('/api/boards', aiRouter)
+app.use('/api/notifications', notificationsRouter)
 
 async function startServer() {
   try {

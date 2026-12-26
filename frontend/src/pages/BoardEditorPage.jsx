@@ -27,6 +27,7 @@ import EditorBottomToolbar from '../components/editor/EditorBottomToolbar'
 import EditorRightSidebar from '../components/editor/EditorRightSidebar'
 import EditorStyleBar from '../components/editor/EditorStyleBar'
 import LiveCursors from '../components/editor/LiveCursors'
+import VersionHistoryPanel from '../components/editor/VersionHistoryPanel'
 import { ShareBoardModal } from '../components/boards/BoardModals'
 
 function BoardEditorPage() {
@@ -44,6 +45,7 @@ function BoardEditorPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [shareOpen, setShareOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [rightTab, setRightTab] = useState('ai')
   const [activeTool, setActiveTool] = useState('select')
@@ -58,6 +60,8 @@ function BoardEditorPage() {
   const [activeArrowEnd, setActiveArrowEnd] = useState('arrow')
   const [activeOpacity, setActiveOpacity] = useState(1)
   const [selectedCount, setSelectedCount] = useState(0)
+  const [selectedObjectId, setSelectedObjectId] = useState(null)
+  const [selectedNoteIds, setSelectedNoteIds] = useState([])
   const [selectionType, setSelectionType] = useState(null)
   const [hasGroupSelected, setHasGroupSelected] = useState(false)
   const [isLockedSelected, setIsLockedSelected] = useState(false)
@@ -195,6 +199,12 @@ function BoardEditorPage() {
         }
         const selectedShapes = editor.getSelectedShapes()
         setSelectedCount(selectedShapes.length)
+        setSelectedObjectId(
+          selectedShapes.length === 1 ? selectedShapes[0].id : null
+        )
+        setSelectedNoteIds(
+          selectedShapes.filter((s) => s.type === 'note').map((s) => s.id)
+        )
         setHasGroupSelected(selectedShapes.some((s) => s.type === 'group'))
         setIsLockedSelected(
           selectedShapes.length > 0 && selectedShapes.every((s) => s.isLocked)
@@ -827,6 +837,245 @@ function BoardEditorPage() {
     }
   }
 
+  const handleApplyAiResult = useCallback(
+    (jobType, result) => {
+      const editor = editorRef.current
+      if (!editor || readOnly || !result) return
+
+      const toRichText = (text) => ({
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: String(text || '') }],
+          },
+        ],
+      })
+
+      if (jobType === 'cluster' && Array.isArray(result.clusters)) {
+        const existingBounds = editor.getCurrentPageBounds()
+        const origin = editor.getViewportPageBounds().center
+        const startX = existingBounds
+          ? existingBounds.maxX + 140
+          : origin.x - 420
+        const startY = existingBounds ? existingBounds.minY : origin.y - 260
+        const frameGap = 60
+        const cols = 2
+        const noteW = 200
+        const noteH = 200
+        const pad = 28
+
+        const framesToCreate = []
+        const notesToUpdate = []
+
+        result.clusters.forEach((cluster, idx) => {
+          const validIds = (cluster.noteIds || []).filter((id) =>
+            editor.store.has(id)
+          )
+          if (validIds.length === 0) return
+
+          const clusterCol = idx % cols
+          const clusterRow = Math.floor(idx / cols)
+          const perRow = Math.min(2, validIds.length)
+          const rows = Math.ceil(validIds.length / 2)
+          const fw = perRow * (noteW + pad) + pad
+          const fh = rows * (noteH + pad) + pad + 24
+
+          const fx = startX + clusterCol * (Math.max(fw, 480) + frameGap)
+          const fy = startY + clusterRow * (Math.max(fh, 320) + frameGap)
+          const frameId = createShapeId()
+
+          framesToCreate.push({
+            id: frameId,
+            type: 'frame',
+            x: fx,
+            y: fy,
+            props: { w: fw, h: fh, name: cluster.name || 'Cluster' },
+          })
+
+          validIds.forEach((noteId, nIdx) => {
+            const shape = editor.getShape(noteId)
+            if (!shape) return
+            const nc = nIdx % 2
+            const nr = Math.floor(nIdx / 2)
+            const relX = pad + nc * (noteW + pad)
+            const relY = pad + 18 + nr * (noteH + pad)
+
+            // Also move any floating text shape sitting on top of this sticky note
+            const nx = Number(shape.x ?? 0)
+            const ny = Number(shape.y ?? 0)
+            const oldParent = shape.parentId
+            const overlayTexts = editor
+              .getCurrentPageShapes()
+              .filter(
+                (s) =>
+                  s.type === 'text' &&
+                  s.parentId === oldParent &&
+                  s.x >= nx - 25 &&
+                  s.x <= nx + noteW + 25 &&
+                  s.y >= ny - 25 &&
+                  s.y <= ny + noteH + 25
+              )
+
+            notesToUpdate.push({
+              id: noteId,
+              type: shape.type,
+              parentId: frameId,
+              x: relX,
+              y: relY,
+              props: cluster.color ? { color: cluster.color } : {},
+            })
+
+            overlayTexts.forEach((tShape) => {
+              notesToUpdate.push({
+                id: tShape.id,
+                type: 'text',
+                parentId: frameId,
+                x: relX + (tShape.x - nx),
+                y: relY + (tShape.y - ny),
+              })
+            })
+          })
+        })
+
+        if (framesToCreate.length > 0) editor.createShapes(framesToCreate)
+        if (notesToUpdate.length > 0) editor.updateShapes(notesToUpdate)
+        if (framesToCreate.length > 0) {
+          editor.bringToFront(notesToUpdate.map((n) => n.id))
+          editor.select(...framesToCreate.map((f) => f.id))
+          editor.zoomToSelection({ animation: { duration: 250 } })
+          showNotice(
+            `Applied ${framesToCreate.length} AI cluster frame(s) to empty space.`
+          )
+        }
+        return
+      }
+
+      if (jobType === 'diagram' && Array.isArray(result.nodes)) {
+        const existingBounds = editor.getCurrentPageBounds()
+        const origin = editor.getViewportPageBounds().center
+        const nodeIdMap = new Map()
+        const shapes = []
+        const arrows = []
+
+        const minX = Math.min(...result.nodes.map((n) => n.x))
+        const minY = Math.min(...result.nodes.map((n) => n.y))
+        // Always place new diagrams in empty space to the right of existing shapes
+        const anchorX = existingBounds
+          ? existingBounds.maxX + 160
+          : origin.x - 260
+        const anchorY = existingBounds ? existingBounds.minY : origin.y - 180
+        const offsetX = anchorX - minX
+        const offsetY = anchorY - minY
+
+        result.nodes.forEach((node) => {
+          const shapeId = createShapeId()
+          const w = node.w || 180
+          const h = node.h || 90
+          const x = node.x + offsetX
+          const y = node.y + offsetY
+          nodeIdMap.set(node.id, {
+            id: shapeId,
+            x,
+            y,
+            w,
+            h,
+            cx: x + w / 2,
+            cy: y + h / 2,
+          })
+
+          if (node.type === 'sticky') {
+            shapes.push({
+              id: shapeId,
+              type: 'note',
+              x,
+              y,
+              props: {
+                color: node.color === 'black' ? 'yellow' : node.color || 'yellow',
+                richText: toRichText(node.label),
+              },
+            })
+          } else if (node.type === 'text') {
+            shapes.push({
+              id: shapeId,
+              type: 'text',
+              x,
+              y,
+              props: {
+                color: node.color || 'black',
+                richText: toRichText(node.label),
+              },
+            })
+          } else {
+            shapes.push({
+              id: shapeId,
+              type: 'geo',
+              x,
+              y,
+              props: {
+                geo: node.type === 'ellipse' ? 'ellipse' : 'rectangle',
+                w,
+                h,
+                fill: 'semi',
+                color: node.color || 'light-blue',
+                dash: 'solid',
+                size: 'm',
+                richText: toRichText(node.label),
+              },
+            })
+          }
+        })
+
+        // Connect arrows to box edges (not center) so lines don't cross through text
+        const getEdgePoint = (from, to) => {
+          const dx = to.cx - from.cx
+          const dy = to.cy - from.cy
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            return {
+              x: dx >= 0 ? from.x + from.w : from.x,
+              y: from.cy,
+            }
+          }
+          return {
+            x: from.cx,
+            y: dy >= 0 ? from.y + from.h : from.y,
+          }
+        }
+
+        ;(result.edges || []).forEach((edge) => {
+          const from = nodeIdMap.get(edge.from)
+          const to = nodeIdMap.get(edge.to)
+          if (!from || !to) return
+          arrows.push({
+            id: createShapeId(),
+            type: 'arrow',
+            x: 0,
+            y: 0,
+            props: {
+              start: getEdgePoint(from, to),
+              end: getEdgePoint(to, from),
+              color: 'black',
+              arrowheadEnd: 'arrow',
+              richText: edge.label ? toRichText(edge.label) : toRichText(''),
+            },
+          })
+        })
+
+        if (shapes.length > 0) editor.createShapes(shapes)
+        if (arrows.length > 0) editor.createShapes(arrows)
+        const createdIds = [...shapes.map((s) => s.id), ...arrows.map((a) => a.id)]
+        if (createdIds.length > 0) {
+          editor.select(...createdIds)
+          editor.zoomToSelection({ animation: { duration: 250 } })
+        }
+        showNotice(
+          `Applied diagram (${shapes.length} shapes, ${arrows.length} connectors) in empty space.`
+        )
+      }
+    },
+    [readOnly, showNotice]
+  )
+
   function handleSelectRightTab(tab) {
     if (sidebarOpen && rightTab === tab) {
       setSidebarOpen(false)
@@ -911,6 +1160,7 @@ function BoardEditorPage() {
             onRename={handleRename}
             onToggleStar={handleToggleStar}
             onOpenShare={() => setShareOpen(true)}
+            onOpenHistory={() => setHistoryOpen(true)}
             onExportNote={() =>
               showNotice('PNG, SVG, and PDF export will be added in Phase 6.')
             }
@@ -920,7 +1170,7 @@ function BoardEditorPage() {
           {connectionStatus === 'disconnected' && (
             <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 rounded-full border border-[#B5563A]/30 bg-[#FCF2EE] px-4 py-1 text-xs font-semibold text-[#B5563A] shadow-sm">
               <span className="w-2 h-2 rounded-full bg-[#B5563A] animate-pulse" />
-              <span>Connection lost — reconnecting to realtime server…</span>
+              <span>Offline — edits saved locally, reconnecting…</span>
             </div>
           )}
 
@@ -1069,6 +1319,20 @@ function BoardEditorPage() {
 
         {sidebarOpen && (
           <EditorRightSidebar
+            boardId={board.id}
+            selectedObjectId={selectedObjectId}
+            selectedNoteIds={selectedNoteIds}
+            onApplyAiResult={handleApplyAiResult}
+            onFocusObject={(objectId) => {
+              const ed = editorRef.current
+              if (!ed) return
+              if (ed.store.has(objectId)) {
+                ed.select(objectId)
+                ed.zoomToSelection({ animation: { duration: 250 } })
+              } else {
+                showNotice('That linked object is no longer on the canvas.')
+              }
+            }}
             activeTab={rightTab}
             onSelectTab={setRightTab}
             members={members}
@@ -1078,6 +1342,14 @@ function BoardEditorPage() {
           />
         )}
       </div>
+
+      {historyOpen && (
+        <VersionHistoryPanel
+          board={board}
+          onClose={() => setHistoryOpen(false)}
+          onNotice={showNotice}
+        />
+      )}
 
       {shareOpen && (
         <ShareBoardModal board={board} onClose={() => setShareOpen(false)} />

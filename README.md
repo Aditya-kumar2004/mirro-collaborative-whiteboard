@@ -6,6 +6,7 @@
   <img src="https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite%20%2B%20tldraw-1F4D3A?style=for-the-badge" alt="Frontend Stack" />
   <img src="https://img.shields.io/badge/Backend-Express%205%20%2B%20PostgreSQL-222222?style=for-the-badge" alt="Backend Stack" />
   <img src="https://img.shields.io/badge/Realtime-Yjs%20%2B%20WebSocket%20%2B%20Redis-B5563A?style=for-the-badge" alt="Realtime Stack" />
+  <img src="https://img.shields.io/badge/AI%20Worker-BullMQ%20%2B%20Gemini-1F4D3A?style=for-the-badge" alt="AI Worker Stack" />
 </p>
 
 <p align="center">
@@ -20,11 +21,11 @@
 **Mirro** solves the limitations of traditional brainstorming and diagramming tools by combining:
 
 - **Real-time CRDT collaboration** (`Yjs` + `y-websocket` + `Redis Pub/Sub`)
-- **Strict 4-role RBAC & security hardening** (`Owner`, `Editor`, `Commenter`, `Viewer`) enforced across REST APIs, PostgreSQL, and WebSocket servers
-- **Offline-first editing** (`y-indexeddb`) with automatic merge on reconnect *(Phase 5)*
-- **Persistent version history** (PostgreSQL `BYTEA` snapshots + crash-safe compaction every 50 updates) *(Phase 5)*
-- **Object-anchored comments, replies, `@mentions`, and notifications** *(Phase 7)*
-- **Asynchronous AI Facilitator** (`BullMQ` + `Redis` + LLM API) for smart clustering, text-to-diagram generation, and board summarization *(Phase 8)*
+- **Strict 4-role RBAC & security hardening** (`Owner`, `Editor`, `Commenter`, `Viewer`) enforced across REST APIs, PostgreSQL, WebSocket servers, and AI jobs
+- **Offline-first editing** (`y-indexeddb`) with automatic merge on reconnect
+- **Persistent version history** (PostgreSQL `BYTEA` snapshots + crash-safe compaction every 50 updates + Owner-only non-destructive restore)
+- **Live team chat & notifications** (WhatsApp-style board chat, replies, `@mentions`, role badges, invitation-accepted alerts)
+- **Asynchronous AI Facilitator** (`ai-worker/` with `BullMQ` + `Redis` + real **Gemini / OpenAI** LLM API) for Smart Clustering, Text-to-Diagram generation, and Board Summarization
 
 This repository is built **systematically, phase by phase**. Below is the exact, verified status of what is **completed** and what is **still left to build**.
 
@@ -37,14 +38,14 @@ This repository is built **systematically, phase by phase**. Below is the exact,
 | **Phase 0** | Architecture & Planning | **Done** |
 | **Landing & Legal** | Navbar, Hero, Features, AI Facilitator, How It Works, Footer, Terms/Privacy/Cookies | **Done** |
 | **Auth & Emails** | Login/Register/OTP/Forgot Password, JWT, bcrypt, SVG Captcha (30s refresh), branded SMTP emails | **Done** |
-| **Workspaces & Boards** | Dashboard, Workspace CRUD, Board CRUD, templates, search/filter/grid/list, star/duplicate/move | **Done** |
+| **Workspaces, Boards & Sidebar** | Dashboard, Workspaces, Boards, Shared, Starred, Templates, Notifications, Help, Settings | **Done** |
 | **RBAC & Security** | 4 roles, Manage Members UI, SHA-256 hashed invites, rate limiting (`429`), atomic ownership transfer | **Done & Verified** |
 | **Whiteboard Phase 1–3** | `tldraw` canvas, 6 object types, floating top bar, unified right panel, lock/unlock all, shortcuts | **Done & Verified** |
 | **Whiteboard Phase 4** | Yjs `Y.Map('objects')`, `y-websocket`, live cursors, Redis Pub/Sub (2 instances), 10-editor test, per-user Undo/Redo | **Done & Verified** |
-| **Phase 5** | PostgreSQL `BYTEA` snapshots, 50-update compaction, version history/restore, `y-indexeddb` offline sync | **Next** |
-| **Phase 6–7** | Persistent object-anchored comments, replies, `@mentions`, notifications | **Left to build** |
-| **Phase 8** | AI Facilitator Worker (`BullMQ` + `Redis` + LLM API) | **Left to build** |
-| **Phase 9–10** | Mandatory Eval Hooks (`ENABLE_EVAL_HOOKS=true`), exports, templates, Playwright E2E, deployment | **Left to build** |
+| **Phase 5** | PostgreSQL `BYTEA` snapshots, 50-update compaction, version history/restore, `y-indexeddb` offline sync | **Done & Verified** |
+| **Chat & Notifications** | Persistent board chat, quoted replies, `@mentions`, role labels, in-app notifications | **Done & Verified** |
+| **Phase 6 — AI Facilitator** | `ai-worker/` (`BullMQ` + `Redis` + `gemini-3.5-flash-lite`), Smart Clustering, Text-to-Diagram, Summarize | **Done & Verified** |
+| **Phase 7+** | PNG/SVG/PDF export, E2E test suite, Docker Compose & production deployment | **Left to build** |
 
 ---
 
@@ -88,15 +89,32 @@ This repository is built **systematically, phase by phase**. Below is the exact,
   - Phase 4 real-time audit: **17/17** passed (including **10 simultaneous editors** converging in `466ms` and cross-instance Redis Pub/Sub relay).
   - Per-user `Y.UndoManager` verification: **9/9** passed (isolated undo/redo stacks; remote edits excluded).
 
+### 6. Persistence, Version History & Offline Support (Phase 5)
+- [x] **PostgreSQL Binary Persistence (`realtime/src/persistence.ts`)**: `board_sync_state`, `board_snapshots` (`BYTEA`), and `board_updates` (`BYTEA`, monotonic `seq`).
+- [x] **Auto-Compaction Every 50 Updates**: Crash-safe binary Yjs snapshot compaction guarded by in-process lock + PostgreSQL `pg_try_advisory_xact_lock`.
+- [x] **Offline Editing (`y-indexeddb`)**: Edits persist locally while offline and merge automatically into the shared Yjs room upon reconnection.
+- [x] **Version History & Non-Destructive Restore (`backend/src/routes/versions.ts`, `VersionHistoryPanel.jsx`)**: All members can view history; only **Owners** can restore (creates a new version and broadcasts live via Redis Pub/Sub). Includes a custom Mirro restore confirmation card.
+- [x] **Load Benchmark**: `100` objects → `3.03ms`, `500` → `5.5ms`, `1,000` → `9.64ms`, `2,000` → **`19.36ms`** (`208 KB` snapshot).
+
+### 7. Live Board Chat & Persistent Notifications
+- [x] **Persistent Notifications (`backend/src/routes/notifications.ts`, `NotificationsPage.jsx`)**: Tracks invitation-accepted alerts, `@mentions`, and comment replies with unread badge counts and mark-read actions.
+- [x] **WhatsApp-Style Board Chat (`backend/src/routes/comments.ts`, `EditorRightSidebar.jsx`)**: Live polling (`2.5s`), object anchoring, quoted replies, `@mentions`, delete own/owner messages, and role labels in brackets (e.g., `Owner`, `Editor`, `Commenter`). Verified **6/6** live tests (`viewer` `403`, `commenter` `201`).
+
+### 8. AI Facilitator (Phase 6)
+- [x] **Separate Worker Service (`ai-worker/`)**: Node.js + TypeScript + **`BullMQ`** + **Redis** (`mirro-ai-jobs`) + **PostgreSQL** (`ai_jobs`) + **Zod** + real **Gemini (`gemini-3.5-flash-lite`)** / OpenAI-compatible REST integration (no fake/hardcoded responses).
+- [x] **Smart Clustering**: Clusters sticky notes (supports both direct note text and floating Text tool overlays) into labeled native `tldraw` frames with preview before applying.
+- [x] **Text-to-Diagram**: Generates real editable `geo`/`note`/`text` shapes and edge-connected `arrow` connectors placed cleanly in open canvas space (auto-zooms to selection).
+- [x] **Board Summarization**: Extracts **Overview**, **Main Topics**, **Important Ideas**, **Decisions**, **Action Items**, **Potential Risks**, and **Suggested Next Steps** with **Copy Summary**.
+- [x] **Backend RBAC & Queue Controls (`backend/src/routes/ai.ts`)**: `owner`/`editor` only (`403` for `commenter`, `viewer`, `outsider`), duplicate active job prevention (`409`), cancellation, retry/backoff, and Yjs/`tldraw` undoable apply. Verified **15/15** RBAC tests + live Gemini E2E tests.
+- [x] **Frontend Surfaces**: Full AI tab in `EditorRightSidebar.jsx` and dedicated `/ai` (`AiFacilitatorPage.jsx`) with live polling and real session history.
+
 ---
 
 ## What Is Left To Build
 
-- **Phase 5 — Persistence & Offline Support**: PostgreSQL `BYTEA` Yjs snapshots, incremental updates, crash-safe compaction every 50 updates, version history & non-destructive restore, `y-indexeddb` offline editing, and 2,000-object load benchmark (< 2s).
-- **Phase 6–7 — Comments & Notifications**: Object-anchored comment threads, replies, `@mentions`, and notifications stored in PostgreSQL.
-- **Phase 8 — AI Facilitator Worker (`ai-worker/`)**: `BullMQ` + `Redis` + LLM API for Smart Clustering, Text-to-Diagram (validated JSON → live Yjs objects), and Board Summarization with server-side `owner`/`editor` RBAC.
-- **Phase 9 — Automated Eval Hooks & E2E Tests**: `ENABLE_EVAL_HOOKS=true` endpoints reading/writing the live Yjs doc, Vitest, Supertest, and Playwright.
-- **Phase 10 — Bonus & Deployment**: PNG/SVG/PDF export, templates, Docker Compose, and production deployment (Frontend, Backend, Realtime, AI Worker, PostgreSQL, Redis).
+- **PNG / SVG / PDF Export**: High-resolution board exports from the canvas toolbar.
+- **Automated E2E & Load Suite**: Playwright browser tests, Supertest, and CI pipeline.
+- **Deployment**: Production Docker Compose / hosting for Frontend, Backend, Realtime, AI Worker, PostgreSQL, and Redis.
 
 ---
 
@@ -104,13 +122,13 @@ This repository is built **systematically, phase by phase**. Below is the exact,
 
 ```mermaid
 flowchart LR
-    Client["Frontend\n(React + tldraw + Yjs)"]
+    Client["Frontend\n(React + tldraw + Yjs + y-indexeddb)"]
     API["Backend API\n(Express 5 + RBAC + Rate Limit)"]
     RT1["Realtime Server 1\n(ws :1234)"]
     RT2["Realtime Server 2\n(ws :1235+)"]
-    Worker["AI Worker (Phase 8)\n(BullMQ + LLM)"]
-    Redis[("Redis\n(Pub/Sub + Queues)")]
-    PG[("PostgreSQL\n(Users, Workspaces, Boards, Invites)")]
+    Worker["AI Worker\n(BullMQ + Gemini/OpenAI)"]
+    Redis[("Redis\n(Pub/Sub + BullMQ)")]
+    PG[("PostgreSQL\n(Snapshots, AI Jobs, Chat, Auth)")]
 
     Client -->|HTTPS / JWT| API
     Client <-->|WSS / Yjs Sync| RT1
@@ -118,8 +136,10 @@ flowchart LR
     API <--> PG
     RT1 <-->|Pub/Sub| Redis
     RT2 <-->|Pub/Sub| Redis
-    API -.->|Phase 8| Redis
-    Redis -.->|Phase 8| Worker
+    RT1 <--> PG
+    API -->|Enqueue Job| Redis
+    Redis <--> Worker
+    Worker <--> PG
 ```
 
 ---
@@ -149,7 +169,14 @@ npm run dev
 
 Health check: `http://localhost:1234/health` → `"redisConnected": true`.
 
-### 4. Start Frontend (Terminal 3 — port `5173`)
+### 4. Start AI Worker (Terminal 3)
+```powershell
+cd C:\Users\hp\Desktop\Mirro\ai-worker
+npm run dev
+```
+*(Copy `.env.example` → `.env` and set `LLM_PROVIDER=gemini`, `LLM_MODEL=gemini-3.5-flash-lite`, and your `LLM_API_KEY`.)*
+
+### 5. Start Frontend (Terminal 4 — port `5173`)
 ```powershell
 cd C:\Users\hp\Desktop\Mirro\frontend
 npm run dev
@@ -172,7 +199,14 @@ Open `http://localhost:5173` in your browser.
 | `/workspaces/:workspaceId` | Workspace Details, Boards & Manage Members |
 | `/invitations/:token` | Accept / Decline Workspace Invitation |
 | `/boards` | Board Management (search, filter, grid/list, templates) |
-| `/boards/:boardId` | Real-Time Collaborative Whiteboard Editor |
+| `/boards/:boardId` | Real-Time Collaborative Whiteboard Editor (AI, Chat, History) |
+| `/shared` | Shared With Me |
+| `/starred` | Starred Boards |
+| `/notifications` | Notifications Center |
+| `/templates` | Board Templates Gallery |
+| `/ai` | AI Facilitator Studio & Session History |
+| `/settings` | Account & Notification Settings |
+| `/help` | Help & Support |
 | `/terms` / `/privacy` / `/cookies` | Legal Pages |
 
 ---

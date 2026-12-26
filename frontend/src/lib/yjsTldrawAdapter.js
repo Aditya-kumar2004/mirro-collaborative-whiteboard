@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { IndexeddbPersistence } from 'y-indexeddb'
 import { WebsocketProvider } from 'y-websocket'
 
 const CURSOR_COLORS = [
@@ -40,11 +41,11 @@ function cloneRecord(record) {
 }
 
 /**
- * Connects a tldraw Editor instance to a Yjs Y.Doc / Y.Map('objects')
- * over y-websocket with:
- * - Loop-free bidirectional sync using transaction origins + mergeRemoteChanges
- * - Per-user Y.UndoManager scoped to LOCAL_ORIGIN
- * - Throttled Yjs Awareness for live cursors & online collaborators
+ * Connects a tldraw Editor instance to:
+ * - Y.Doc / Y.Map('objects')
+ * - y-indexeddb local offline persistence
+ * - y-websocket live collaboration server
+ * With loop-free bidirectional sync, per-user Y.UndoManager, and ~25 Hz live cursors.
  */
 export function createYjsTldrawSession({
   editor,
@@ -63,6 +64,12 @@ export function createYjsTldrawSession({
     trackedOrigins: new Set([LOCAL_ORIGIN]),
     captureTimeout: 400,
   })
+
+  // Phase 5: Local offline persistence via y-indexeddb
+  const idbPersistence = new IndexeddbPersistence(
+    `mirro-yjs-board-${boardId}`,
+    doc
+  )
 
   const roomName = `board-${boardId}`
   const wsUrl = getRealtimeWsUrl()
@@ -103,7 +110,6 @@ export function createYjsTldrawSession({
   undoManager.on('stack-cleared', emitHistory)
   emitHistory()
 
-  // Apply remote Yjs records into the tldraw store without echoing back
   const applyRemoteRecords = (toPut, toRemoveIds) => {
     editor.store.mergeRemoteChanges(() => {
       if (toRemoveIds.length > 0) {
@@ -115,7 +121,6 @@ export function createYjsTldrawSession({
         }
       }
       if (toPut.length > 0) {
-        // Put shapes before bindings so connector attachments resolve cleanly
         const shapes = toPut.filter((r) => r.typeName === 'shape')
         const bindings = toPut.filter((r) => r.typeName === 'binding')
         if (shapes.length > 0) editor.store.put(shapes)
@@ -124,44 +129,65 @@ export function createYjsTldrawSession({
     })
   }
 
-  // Initial sync once connected: merge server state into canvas (or seed empty room)
-  let initialSynced = false
-  const handleSync = (isSynced) => {
-    if (!isSynced || initialSynced) return
-    initialSynced = true
-
-    if (yObjects.size > 0) {
-      const remoteRecords = []
-      yObjects.forEach((value) => {
-        if (value && value.id && value.typeName) {
-          remoteRecords.push(value)
-        }
-      })
-      applyRemoteRecords(remoteRecords, [])
-    } else if (!readOnly) {
-      // Seed room with existing local shapes if this is the first writer
-      const localRecords = editor.store
-        .allRecords()
-        .filter((r) => SYNCED_TYPES.has(r.typeName))
-      if (localRecords.length > 0) {
-        doc.transact(() => {
-          for (const rec of localRecords) {
-            yObjects.set(keyForRecord(rec), cloneRecord(rec))
-          }
-        }, LOCAL_ORIGIN)
+  const hydrateEditorFromYDoc = () => {
+    if (yObjects.size === 0) return
+    const records = []
+    yObjects.forEach((value) => {
+      if (value && value.id && value.typeName) {
+        records.push(value)
       }
+    })
+    applyRemoteRecords(records, [])
+  }
+
+  // Hydrate immediately from IndexedDB (works offline & across browser refreshes)
+  idbPersistence.on('synced', () => {
+    hydrateEditorFromYDoc()
+  })
+
+  // Track connection + syncing states cleanly
+  let wsConnected = false
+  let initialServerSynced = false
+
+  const handleSync = (isSynced) => {
+    if (isSynced) {
+      initialServerSynced = true
+      if (yObjects.size > 0) {
+        hydrateEditorFromYDoc()
+      } else if (!readOnly) {
+        const localRecords = editor.store
+          .allRecords()
+          .filter((r) => SYNCED_TYPES.has(r.typeName))
+        if (localRecords.length > 0) {
+          doc.transact(() => {
+            for (const rec of localRecords) {
+              yObjects.set(keyForRecord(rec), cloneRecord(rec))
+            }
+          }, LOCAL_ORIGIN)
+        }
+      }
+      if (wsConnected) onStatusChange?.('connected')
+    } else if (wsConnected) {
+      onStatusChange?.('syncing')
     }
   }
   provider.on('sync', handleSync)
 
-  // Connection status events: 'connecting' | 'connected' | 'disconnected'
   const handleStatus = (event) => {
-    onStatusChange?.(event.status)
+    if (event.status === 'connected') {
+      wsConnected = true
+      onStatusChange?.(initialServerSynced ? 'connected' : 'syncing')
+    } else if (event.status === 'connecting') {
+      wsConnected = false
+      onStatusChange?.('connecting')
+    } else {
+      wsConnected = false
+      onStatusChange?.('disconnected')
+    }
   }
   provider.on('status', handleStatus)
   onStatusChange?.('connecting')
 
-  // Observe remote Yjs changes → push into tldraw store
   const handleYObjectsChange = (event) => {
     if (event.transaction.origin === LOCAL_ORIGIN) return
 
@@ -186,7 +212,6 @@ export function createYjsTldrawSession({
   }
   yObjects.observe(handleYObjectsChange)
 
-  // Observe local tldraw user changes → push into Yjs document
   const unsubStore = editor.store.listen(
     (entry) => {
       if (readOnly) return
@@ -219,7 +244,6 @@ export function createYjsTldrawSession({
     { source: 'user', scope: 'document' }
   )
 
-  // Awareness updates → emit live remote peers (excluding self)
   const emitPeers = () => {
     const peers = []
     const selfId = awareness.clientID
@@ -237,7 +261,6 @@ export function createYjsTldrawSession({
   awareness.on('change', emitPeers)
   emitPeers()
 
-  // Throttled pointer cursor broadcast in page coordinates (~25Hz)
   let lastCursorSent = 0
   let pendingCursor = null
   let cursorTimer = null
@@ -278,6 +301,7 @@ export function createYjsTldrawSession({
     undoManager.destroy()
     awareness.setLocalState(null)
     provider.destroy()
+    void idbPersistence.destroy()
     doc.destroy()
   }
 
@@ -285,6 +309,7 @@ export function createYjsTldrawSession({
     doc,
     yObjects,
     provider,
+    idbPersistence,
     awareness,
     undoManager,
     undo: () => {

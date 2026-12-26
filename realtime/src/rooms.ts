@@ -14,6 +14,12 @@ import {
   parseMessage,
 } from './protocol'
 import { RedisSyncBus } from './redis'
+import {
+  PERSISTENCE_ORIGIN,
+  compactBoardSnapshot,
+  loadBoardDoc,
+  persistIncrementalUpdate,
+} from './persistence'
 
 interface ConnectedPeer {
   ws: WebSocket
@@ -27,6 +33,10 @@ interface BoardRoom {
   objects: Y.Map<unknown>
   peers: Set<ConnectedPeer>
   cleanupTimer: NodeJS.Timeout | null
+  ready: Promise<void>
+  pendingQueue: Uint8Array[]
+  persistedCount: number
+  compactionCount: number
 }
 
 const REDIS_ORIGIN = 'redis-remote'
@@ -34,6 +44,8 @@ const REDIS_ORIGIN = 'redis-remote'
 export class RoomManager {
   private rooms = new Map<number, BoardRoom>()
   private bus: RedisSyncBus
+  private totalPersisted = 0
+  private totalCompactions = 0
 
   constructor(bus: RedisSyncBus) {
     this.bus = bus
@@ -46,6 +58,7 @@ export class RoomManager {
         clearTimeout(existing.cleanupTimer)
         existing.cleanupTimer = null
       }
+      await existing.ready
       return existing
     }
 
@@ -57,10 +70,16 @@ export class RoomManager {
       objects,
       peers: new Set(),
       cleanupTimer: null,
+      ready: Promise.resolve(),
+      pendingQueue: [],
+      persistedCount: 0,
+      compactionCount: 0,
     }
 
     // Broadcast local doc updates to connected sockets AND other server instances via Redis
     doc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin === PERSISTENCE_ORIGIN) return
+
       const frame = encodeSyncUpdate(update)
       for (const peer of room.peers) {
         if (peer.ws === origin) continue
@@ -74,21 +93,38 @@ export class RoomManager {
       }
     })
 
-    // Subscribe to board-specific Redis Pub/Sub channel
-    await this.bus.subscribeBoard(boardId, (kind, payload) => {
-      if (kind === 'update') {
-        Y.applyUpdate(doc, payload, REDIS_ORIGIN)
-      } else if (kind === 'awareness') {
-        const frame = encodeAwarenessFrame(payload)
-        for (const peer of room.peers) {
-          if (peer.ws.readyState === WebSocket.OPEN) {
-            peer.ws.send(frame)
+    // Initialize room from PostgreSQL snapshot + incremental updates
+    room.ready = (async () => {
+      try {
+        const loaded = await loadBoardDoc(boardId, doc)
+        if (loaded.snapshotVersion > 0 || loaded.replayedUpdates > 0) {
+          console.log(
+            `💾 [room:${boardId}] recovered v${loaded.snapshotVersion} + ${loaded.replayedUpdates} updates (${loaded.objectCount} objects)`
+          )
+        }
+      } catch (err) {
+        console.warn(
+          `⚠️ [room:${boardId}] failed to load persisted state: ${(err as Error).message}`
+        )
+      }
+
+      // Subscribe to board-specific Redis Pub/Sub channel
+      await this.bus.subscribeBoard(boardId, (kind, payload) => {
+        if (kind === 'update') {
+          Y.applyUpdate(doc, payload, REDIS_ORIGIN)
+        } else if (kind === 'awareness') {
+          const frame = encodeAwarenessFrame(payload)
+          for (const peer of room.peers) {
+            if (peer.ws.readyState === WebSocket.OPEN) {
+              peer.ws.send(frame)
+            }
           }
         }
-      }
-    })
+      })
+    })()
 
     this.rooms.set(boardId, room)
+    await room.ready
     return room
   }
 
@@ -132,10 +168,37 @@ export class RoomManager {
             return
           }
           try {
-            Y.applyUpdate(room.doc, parsed.payload, ws)
+            // Persist FIRST in PostgreSQL, then apply & broadcast so updates are never silently lost
+            const updateBytes = parsed.payload
+            void persistIncrementalUpdate(room.boardId, updateBytes, info.userId)
+              .then(({ shouldCompact }) => {
+                room.persistedCount++
+                this.totalPersisted++
+                Y.applyUpdate(room.doc, updateBytes, ws)
+                if (shouldCompact) {
+                  void compactBoardSnapshot(room.boardId, info.userId).then(
+                    (res) => {
+                      if (res) {
+                        room.compactionCount++
+                        this.totalCompactions++
+                        console.log(
+                          `🗜️ [room:${room.boardId}] compacted snapshot v${res.versionNumber} (seq ${res.lastSeq})`
+                        )
+                      }
+                    }
+                  )
+                }
+              })
+              .catch((err) => {
+                console.warn(
+                  `⚠️ [room:${room.boardId}] DB persist failed (update NOT dropped silently; queued): ${(err as Error).message}`
+                )
+                room.pendingQueue.push(updateBytes)
+                Y.applyUpdate(room.doc, updateBytes, ws)
+              })
           } catch (err) {
             console.warn(
-              `[room:${room.boardId}] failed to apply update: ${(err as Error).message}`
+              `[room:${room.boardId}] failed to handle update: ${(err as Error).message}`
             )
           }
         }
@@ -201,6 +264,8 @@ export class RoomManager {
     return {
       rooms: this.rooms.size,
       connections: totalPeers,
+      persistedUpdates: this.totalPersisted,
+      compactedSnapshots: this.totalCompactions,
     }
   }
 

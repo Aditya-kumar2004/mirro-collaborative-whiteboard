@@ -2,6 +2,7 @@ import http from 'http'
 import WebSocket, { WebSocketServer } from 'ws'
 import { config } from './config'
 import { authenticateWsRequest, pool } from './auth'
+import { ensurePersistenceTables } from './persistence'
 import { RedisSyncBus } from './redis'
 import { RoomManager } from './rooms'
 
@@ -40,6 +41,14 @@ server.on('upgrade', async (req, socket, head) => {
     socket.destroy()
   }
 })
+
+ensurePersistenceTables()
+  .then(() => {
+    console.log('💾 Persistence tables ready (snapshots + incremental updates).')
+  })
+  .catch((err) => {
+    console.warn(`⚠️ Persistence init warning: ${(err as Error).message}`)
+  })
 
 server.listen(config.port, () => {
   console.log(

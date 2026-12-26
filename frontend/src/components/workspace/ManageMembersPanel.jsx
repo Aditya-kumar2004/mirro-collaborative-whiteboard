@@ -21,7 +21,7 @@ const inviteStatusStyles = {
   expired: 'bg-[#ECEAE4] text-[#6B6B65]',
 }
 
-function InviteMemberModal({ workspaceId, onClose, onInvited }) {
+export function InviteMemberModal({ workspaceId, onClose, onInvited }) {
   const [email, setEmail] = useState('')
   const [role, setRole] = useState('editor')
   const [submitting, setSubmitting] = useState(false)

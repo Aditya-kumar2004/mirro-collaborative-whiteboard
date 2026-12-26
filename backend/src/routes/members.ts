@@ -5,6 +5,7 @@ import { db } from '../db'
 import { AuthRequest, requireAuth } from '../middleware/auth'
 import { createRateLimiter } from '../middleware/rateLimit'
 import { sendWorkspaceInvitationEmail } from '../utils/email'
+import { createNotification } from './notifications'
 
 function hashToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex')
@@ -27,7 +28,13 @@ const inviteActionLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000,
   max: 15,
   message: 'Too many invitation attempts. Please try again later.',
-  keyFn: (req) => `inv-action:${req.ip || req.socket.remoteAddress || 'unknown'}`,
+  keyFn: (req) => {
+    const authReq = req as AuthRequest
+    const ip = req.ip || req.socket.remoteAddress || 'unknown'
+    return authReq.user?.userId
+      ? `inv-action:${authReq.user.userId}:${ip}`
+      : `inv-action:${ip}`
+  },
 })
 
 const transferOwnershipSchema = z.object({
@@ -564,6 +571,229 @@ workspaceMembersRouter.post(
 export const invitationsRouter = Router()
 invitationsRouter.use(requireAuth)
 
+// GET /api/invitations/mine — list pending invitations for the signed-in user's email
+invitationsRouter.get('/mine', async (req: AuthRequest, res: Response) => {
+  const userId = req.user!.userId
+  try {
+    const userRes = await db.query(
+      `SELECT email FROM users WHERE id = $1`,
+      [userId]
+    )
+    if (!userRes.rowCount || userRes.rowCount === 0) {
+      res.status(401).json({ message: 'User account not found.' })
+      return
+    }
+    const email = String(userRes.rows[0].email).toLowerCase()
+
+    await db.query(
+      `UPDATE workspace_invitations
+       SET status = 'expired'
+       WHERE LOWER(email) = $1 AND status = 'pending' AND expires_at <= NOW()`,
+      [email]
+    )
+
+    const result = await db.query(
+      `SELECT
+         i.id,
+         i.workspace_id,
+         i.email,
+         i.role,
+         i.status,
+         i.expires_at,
+         i.created_at,
+         w.name AS workspace_name,
+         u.first_name AS inviter_first_name,
+         u.last_name AS inviter_last_name,
+         u.email AS inviter_email
+       FROM workspace_invitations i
+       INNER JOIN workspaces w ON w.id = i.workspace_id
+       LEFT JOIN users u ON u.id = i.invited_by
+       WHERE LOWER(i.email) = $1 AND i.status = 'pending'
+       ORDER BY i.created_at DESC`,
+      [email]
+    )
+
+    res.json({
+      invitations: result.rows.map((row) => ({
+        ...row,
+        inviter_name:
+          `${row.inviter_first_name || ''} ${row.inviter_last_name || ''}`.trim() ||
+          row.inviter_email ||
+          'A teammate',
+      })),
+    })
+  } catch (err) {
+    console.error('List my invitations error:', err)
+    res.status(500).json({ message: 'Unable to load invitations.' })
+  }
+})
+
+// POST /api/invitations/by-id/:id/accept — in-app accept (strictly checks invited email)
+invitationsRouter.post(
+  '/by-id/:id/accept',
+  inviteActionLimiter,
+  async (req: AuthRequest, res: Response) => {
+    const inviteId = parseId(String(req.params.id))
+    if (!inviteId) {
+      res.status(400).json({ message: 'Invalid invitation ID.' })
+      return
+    }
+    const userId = req.user!.userId
+    const client = await db.connect()
+    try {
+      await client.query('BEGIN')
+      const userRes = await client.query(
+        `SELECT email, first_name, last_name FROM users WHERE id = $1`,
+        [userId]
+      )
+      if (!userRes.rowCount || userRes.rowCount === 0) {
+        await client.query('ROLLBACK')
+        res.status(401).json({ message: 'User account not found.' })
+        return
+      }
+      const userEmail = String(userRes.rows[0].email).toLowerCase()
+      const acceptorName =
+        `${userRes.rows[0].first_name || ''} ${userRes.rows[0].last_name || ''}`.trim() ||
+        userEmail
+
+      const invRes = await client.query(
+        `SELECT id, workspace_id, email, role, status, expires_at, invited_by
+         FROM workspace_invitations
+         WHERE id = $1
+         FOR UPDATE`,
+        [inviteId]
+      )
+      if (!invRes.rowCount || invRes.rowCount === 0) {
+        await client.query('ROLLBACK')
+        res.status(404).json({ message: 'Invitation not found.' })
+        return
+      }
+      const inv = invRes.rows[0]
+      if (String(inv.email).toLowerCase() !== userEmail) {
+        await client.query('ROLLBACK')
+        res.status(403).json({
+          message: 'This invitation belongs to a different email address.',
+        })
+        return
+      }
+      if (inv.status !== 'pending') {
+        await client.query('ROLLBACK')
+        res.status(409).json({
+          message: `This invitation has already been ${inv.status}.`,
+        })
+        return
+      }
+      if (new Date(inv.expires_at).getTime() <= Date.now()) {
+        await client.query(
+          `UPDATE workspace_invitations SET status = 'expired' WHERE id = $1`,
+          [inv.id]
+        )
+        await client.query('COMMIT')
+        res.status(410).json({ message: 'This invitation has expired.' })
+        return
+      }
+
+      await client.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, role)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (workspace_id, user_id) DO NOTHING`,
+        [inv.workspace_id, userId, inv.role]
+      )
+      await client.query(
+        `UPDATE workspace_invitations
+         SET status = 'accepted', responded_at = NOW()
+         WHERE id = $1`,
+        [inv.id]
+      )
+      const wsNameRes = await client.query(
+        `SELECT name FROM workspaces WHERE id = $1`,
+        [inv.workspace_id]
+      )
+      await client.query('COMMIT')
+
+      if (inv.invited_by && Number(inv.invited_by) !== userId) {
+        const wsName = wsNameRes.rows[0]?.name || 'your workspace'
+        const roleLabel =
+          String(inv.role).charAt(0).toUpperCase() + String(inv.role).slice(1)
+        void createNotification({
+          userId: Number(inv.invited_by),
+          type: 'invite',
+          title: 'Invitation accepted',
+          message: `${acceptorName} (${userEmail}) accepted your invitation to join "${wsName}" as ${roleLabel}.`,
+          link: `/workspaces/${inv.workspace_id}`,
+        })
+      }
+
+      res.json({
+        message: 'Invitation accepted.',
+        workspace_id: inv.workspace_id,
+        role: inv.role,
+      })
+    } catch (err) {
+      await client.query('ROLLBACK')
+      console.error('Accept invitation by id error:', err)
+      res.status(500).json({ message: 'Unable to accept invitation.' })
+    } finally {
+      client.release()
+    }
+  }
+)
+
+// POST /api/invitations/by-id/:id/reject — in-app decline (strictly checks invited email)
+invitationsRouter.post(
+  '/by-id/:id/reject',
+  inviteActionLimiter,
+  async (req: AuthRequest, res: Response) => {
+    const inviteId = parseId(String(req.params.id))
+    if (!inviteId) {
+      res.status(400).json({ message: 'Invalid invitation ID.' })
+      return
+    }
+    const userId = req.user!.userId
+    try {
+      const userRes = await db.query(`SELECT email FROM users WHERE id = $1`, [
+        userId,
+      ])
+      if (!userRes.rowCount || userRes.rowCount === 0) {
+        res.status(401).json({ message: 'User account not found.' })
+        return
+      }
+      const userEmail = String(userRes.rows[0].email).toLowerCase()
+      const invRes = await db.query(
+        `SELECT id, email, status FROM workspace_invitations WHERE id = $1`,
+        [inviteId]
+      )
+      if (!invRes.rowCount || invRes.rowCount === 0) {
+        res.status(404).json({ message: 'Invitation not found.' })
+        return
+      }
+      const inv = invRes.rows[0]
+      if (String(inv.email).toLowerCase() !== userEmail) {
+        res.status(403).json({
+          message: 'This invitation belongs to a different email address.',
+        })
+        return
+      }
+      if (inv.status !== 'pending') {
+        res.status(409).json({
+          message: `This invitation has already been ${inv.status}.`,
+        })
+        return
+      }
+      await db.query(
+        `UPDATE workspace_invitations
+         SET status = 'rejected', responded_at = NOW()
+         WHERE id = $1`,
+        [inv.id]
+      )
+      res.json({ message: 'Invitation declined.' })
+    } catch (err) {
+      console.error('Reject invitation by id error:', err)
+      res.status(500).json({ message: 'Unable to decline invitation.' })
+    }
+  }
+)
+
 // GET /api/invitations/:token — preview invitation details before accept/reject (rate-limited)
 invitationsRouter.get(
   '/:token',
@@ -641,7 +871,7 @@ invitationsRouter.post(
       await client.query('BEGIN')
 
       const userRes = await client.query(
-        `SELECT id, email FROM users WHERE id = $1`,
+        `SELECT id, email, first_name, last_name FROM users WHERE id = $1`,
         [userId]
       )
       if (!userRes.rowCount || userRes.rowCount === 0) {
@@ -650,9 +880,12 @@ invitationsRouter.post(
         return
       }
       const userEmail = String(userRes.rows[0].email).toLowerCase()
+      const acceptorName =
+        `${userRes.rows[0].first_name || ''} ${userRes.rows[0].last_name || ''}`.trim() ||
+        userEmail
 
       const invRes = await client.query(
-        `SELECT id, workspace_id, email, role, status, expires_at
+        `SELECT id, workspace_id, email, role, status, expires_at, invited_by
          FROM workspace_invitations
          WHERE token_hash = $1
          FOR UPDATE`,
@@ -705,7 +938,24 @@ invitationsRouter.post(
         [inv.id]
       )
 
+      const wsNameRes = await client.query(
+        `SELECT name FROM workspaces WHERE id = $1`,
+        [inv.workspace_id]
+      )
       await client.query('COMMIT')
+
+      if (inv.invited_by && Number(inv.invited_by) !== userId) {
+        const wsName = wsNameRes.rows[0]?.name || 'your workspace'
+        const roleLabel =
+          String(inv.role).charAt(0).toUpperCase() + String(inv.role).slice(1)
+        void createNotification({
+          userId: Number(inv.invited_by),
+          type: 'invite',
+          title: 'Invitation accepted',
+          message: `${acceptorName} (${userEmail}) accepted your invitation to join "${wsName}" as ${roleLabel}.`,
+          link: `/workspaces/${inv.workspace_id}`,
+        })
+      }
 
       res.json({
         message: 'Invitation accepted! You now have access to the workspace.',

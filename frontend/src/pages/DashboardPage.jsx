@@ -307,7 +307,7 @@ function DashboardPage() {
                     type="button"
                     onClick={() => {
                       setProfileOpen(false)
-                      setActiveTab('settings')
+                      navigate('/settings')
                     }}
                     className="w-full text-left px-4 py-2 text-sm text-[#222222] hover:bg-[#FAF8F4] cursor-pointer"
                   >

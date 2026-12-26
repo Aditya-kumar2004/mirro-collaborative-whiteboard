@@ -45,6 +45,34 @@ function DashboardSidebar({
       navigate('/boards')
       return
     }
+    if (id === 'shared') {
+      navigate('/shared')
+      return
+    }
+    if (id === 'starred') {
+      navigate('/starred')
+      return
+    }
+    if (id === 'notifications') {
+      navigate('/notifications')
+      return
+    }
+    if (id === 'templates') {
+      navigate('/templates')
+      return
+    }
+    if (id === 'ai') {
+      navigate('/ai')
+      return
+    }
+    if (id === 'help') {
+      navigate('/help')
+      return
+    }
+    if (id === 'settings') {
+      navigate('/settings')
+      return
+    }
     onSelectTab(id)
   }
 

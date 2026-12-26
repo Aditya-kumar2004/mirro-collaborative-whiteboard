@@ -138,5 +138,106 @@ export async function initDatabase() {
     console.log('🔐 Migrated workspace_invitations to SHA-256 token_hash.')
   }
 
+  // Phase 5: Yjs persistence, binary snapshots, compaction & version history
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS board_sync_state (
+      board_id INTEGER PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
+      latest_seq BIGINT NOT NULL DEFAULT 0,
+      last_compacted_seq BIGINT NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS board_snapshots (
+      id SERIAL PRIMARY KEY,
+      board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+      snapshot_data BYTEA NOT NULL,
+      last_seq BIGINT NOT NULL DEFAULT 0,
+      version_number INTEGER NOT NULL DEFAULT 1,
+      label VARCHAR(160) NOT NULL DEFAULT 'Auto-snapshot',
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      restored_from_id INTEGER REFERENCES board_snapshots(id) ON DELETE SET NULL,
+      object_count INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (board_id, version_number)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_board_snapshots_board_ver
+      ON board_snapshots (board_id, version_number DESC);
+
+    CREATE TABLE IF NOT EXISTS board_updates (
+      id BIGSERIAL PRIMARY KEY,
+      board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+      seq BIGINT NOT NULL,
+      update_data BYTEA NOT NULL,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (board_id, seq)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_board_updates_board_seq
+      ON board_updates (board_id, seq ASC);
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type VARCHAR(32) NOT NULL DEFAULT 'invite'
+        CHECK (type IN ('invite', 'mention', 'comment', 'reply', 'update', 'system')),
+      title VARCHAR(160) NOT NULL,
+      message TEXT NOT NULL,
+      link VARCHAR(255),
+      is_read BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notifications_user_created
+      ON notifications (user_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS comments (
+      id SERIAL PRIMARY KEY,
+      board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+      object_id VARCHAR(120),
+      author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      content TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_comments_board_created
+      ON comments (board_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS comment_replies (
+      id SERIAL PRIMARY KEY,
+      comment_id INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+      author_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      content TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_comment_replies_comment
+      ON comment_replies (comment_id, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS ai_jobs (
+      id SERIAL PRIMARY KEY,
+      bull_job_id VARCHAR(128) UNIQUE,
+      board_id INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      job_type VARCHAR(24) NOT NULL CHECK (job_type IN ('cluster', 'diagram', 'summarize')),
+      status VARCHAR(24) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'processing', 'completed', 'failed', 'cancelled')),
+      progress INTEGER NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 100),
+      input_meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+      result_meta JSONB,
+      error_message TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      started_at TIMESTAMPTZ,
+      completed_at TIMESTAMPTZ
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ai_jobs_board_created
+      ON ai_jobs (board_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ai_jobs_status
+      ON ai_jobs (status);
+  `)
+
   console.log('✅🐘 PostgreSQL connected and tables are ready!')
 }

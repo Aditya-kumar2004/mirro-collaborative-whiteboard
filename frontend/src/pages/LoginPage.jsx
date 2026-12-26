@@ -64,7 +64,14 @@ function LoginPage() {
         captchaText: captchaText.trim(),
       })
       dispatch(setCredentials({ user: res.data.user, token: res.data.token }))
-      navigate('/dashboard')
+      let pendingInvite = null
+      try {
+        pendingInvite = sessionStorage.getItem('mirro_pending_invite')
+        if (pendingInvite) sessionStorage.removeItem('mirro_pending_invite')
+      } catch {
+        // Ignore storage errors
+      }
+      navigate(pendingInvite ? `/invitations/${pendingInvite}` : '/dashboard')
     } catch (err) {
       setError(
         err.response?.data?.message ||

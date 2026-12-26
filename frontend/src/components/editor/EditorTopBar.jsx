@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   HelpCircle,
+  History,
   Menu,
   MessageSquare,
   PanelRightClose,
@@ -29,6 +30,7 @@ function EditorTopBar({
   onRename,
   onToggleStar,
   onOpenShare,
+  onOpenHistory,
   onExportNote,
 }) {
   const [editing, setEditing] = useState(false)
@@ -63,16 +65,18 @@ function EditorTopBar({
   const statusDotClass =
     connectionStatus === 'connected'
       ? 'bg-[#2E7D4F]'
-      : connectionStatus === 'connecting'
+      : connectionStatus === 'connecting' || connectionStatus === 'syncing'
         ? 'bg-[#D49A2A] animate-pulse'
         : 'bg-[#B5563A]'
 
   const statusText =
     connectionStatus === 'connected'
       ? 'Connected'
-      : connectionStatus === 'connecting'
-        ? 'Connecting…'
-        : 'Disconnected'
+      : connectionStatus === 'syncing'
+        ? 'Syncing…'
+        : connectionStatus === 'connecting'
+          ? 'Connecting…'
+          : 'Offline'
 
   const onlineAvatars =
     remotePeers.length > 0
@@ -235,6 +239,16 @@ function EditorTopBar({
 
       {/* Right Floating Island: Tools, Collaborators, Profile, Share, Status */}
       <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-[#E2DFD7] bg-white/95 px-2 py-1 shadow-[0_6px_20px_rgba(34,34,34,0.08)] shrink-0">
+        <button
+          type="button"
+          onClick={onOpenHistory}
+          title="Version history"
+          aria-label="Version history"
+          className="inline-flex items-center justify-center w-8 h-8 rounded-lg text-[#3F3F3A] hover:bg-[#FAF8F4] hover:text-[#1F4D3A] transition-colors cursor-pointer"
+        >
+          <History className="w-4 h-4" />
+        </button>
+
         <button
           type="button"
           onClick={() => onSelectRightTab('comments')}
